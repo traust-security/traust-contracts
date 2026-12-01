@@ -59,7 +59,7 @@
       }
     },
     "tally": {
-      "description": "Disposition-aware counts. Only open is exposure; hardening, resolved, risk_accepted and false_positive say why a finding is not.",
+      "description": "Disposition-aware counts. Only open is exposure; hardening, resolved, risk_accepted, false_positive and not_affected say why a finding is not.",
       "type": "object",
       "required": [
         "open",
@@ -67,6 +67,7 @@
         "resolved",
         "risk_accepted",
         "false_positive",
+        "not_affected",
         "execution_proven",
         "unverified",
         "decided",
@@ -79,12 +80,13 @@
         "hardening": {"$ref": "#/$defs/count", "description": "Defense-in-depth gaps with no demonstrated exploit path."},
         "resolved": {"$ref": "#/$defs/count"},
         "risk_accepted": {"$ref": "#/$defs/count"},
-        "false_positive": {"$ref": "#/$defs/count"},
+        "false_positive": {"$ref": "#/$defs/count", "description": "Findings whose claim was judged wrong (validity false_positive)."},
+        "not_affected": {"$ref": "#/$defs/count", "description": "Real issues judged inapplicable to this repository, version or deployment (validity not_affected); disjoint from false_positive."},
         "execution_proven": {"$ref": "#/$defs/count", "description": "Open findings with execution proof."},
         "unverified": {"$ref": "#/$defs/count", "description": "Open findings with no verdict yet or only a claimed one."},
         "decided": {"$ref": "#/$defs/count", "description": "Findings with at least one recorded decision, in any state."},
         "remediated": {"$ref": "#/$defs/severity_counts", "description": "Resolved findings by severity."},
-        "tracked": {"$ref": "#/$defs/count", "description": "Findings that are not false positives: open (all severities) + hardening + resolved + risk_accepted."}
+        "tracked": {"$ref": "#/$defs/count", "description": "Findings that are neither false positives nor not affected: open (all severities) + hardening + resolved + risk_accepted."}
       }
     },
     "product": {

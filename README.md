@@ -917,6 +917,16 @@ and rejects non-null severity; omitted severity remains valid. Conversely, a tru
 positive carrying rule `13` must explicitly declare `kind: weakness`. These
 cross-field constraints apply only to canonical writes, not historical reads.
 
+Triage verdicts map to validity: `true_positive` → `confirmed`, `false_positive` →
+`false_positive` (the reported claim is wrong) and `not_affected` → `not_affected` (the
+issue is real but does not apply to this repository, version or deployment, e.g. a
+vendor not-affected statement for this release or a cited path that never reaches the
+vulnerable code). Both refutations need the same bound evidence; the canonical-write
+profile requires a `not_affected` verdict to state it in `rationale` and to carry no
+severity or exclusion rule. `summary.not_affected` and the `not_affected` vote counter
+are optional, so triage documents written before the verdict existed stay valid, and the
+findings-rollup tally counts `not_affected` separately from `false_positive`.
+
 Summary keys and verifier vote counters are unchanged. `summary.hardening` counts
 historical hardening verdicts or true positives with kind weakness;
 `summary.true_positives` counts the remaining true positives. The buckets are

@@ -50,6 +50,7 @@
         "hardening",
         "undetermined",
         "false_positive",
+        "not_affected",
         "duplicate"
       ]
     },
@@ -149,6 +150,11 @@
           "type": "integer",
           "minimum": 0
         },
+        "not_affected": {
+          "description": "not_affected verdicts: real issues judged inapplicable here on bound evidence; disjoint from false_positives. Optional: summaries written before the verdict existed omit it.",
+          "type": "integer",
+          "minimum": 0
+        },
         "undetermined": {
           "type": "integer",
           "minimum": 0
@@ -215,6 +221,11 @@
           "minimum": 0
         },
         "false_positive": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "not_affected": {
+          "description": "Cited votes that the issue is real but inapplicable here (advisory findings). Optional: tallies written before the verdict existed omit it.",
           "type": "integer",
           "minimum": 0
         },
@@ -438,7 +449,7 @@
       "additionalProperties": false
     },
     "canonical_write": {
-      "description": "Opt-in canonical triage verdicts and claimed severity from the existing vocabulary. True-positive weaknesses require rule 13 and cannot carry non-null severity; true positives with rule 13 require explicit kind weakness. Deprecated hardening verdicts and historical claimed-severity text remain readable by default.",
+      "description": "Opt-in canonical triage verdicts and claimed severity from the existing vocabulary. True-positive weaknesses require rule 13 and cannot carry non-null severity; true positives with rule 13 require explicit kind weakness. A not_affected verdict states its bound evidence in the rationale and carries no severity or exclusion rule. Deprecated hardening verdicts and historical claimed-severity text remain readable by default.",
       "allOf": [
         { "$ref": "#" },
         {
@@ -485,6 +496,20 @@
                       "required": ["kind"],
                       "properties": {
                         "kind": { "const": "weakness" }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "required": ["verdict"],
+                      "properties": { "verdict": { "const": "not_affected" } }
+                    },
+                    "then": {
+                      "required": ["rationale"],
+                      "properties": {
+                        "severity": { "type": "null" },
+                        "exclusion_rule": { "type": "null" },
+                        "rationale": { "type": "string", "minLength": 1 }
                       }
                     }
                   }
