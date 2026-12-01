@@ -170,6 +170,7 @@
         "accepted",
         "resolved",
         "false_positives",
+        "not_affected",
         "open_by_severity"
       ],
       "additionalProperties": false,
@@ -178,12 +179,13 @@
           "type": ["string", "null"],
           "description": "The category label, raw; null groups the findings without one."
         },
-        "findings": {"$ref": "#/$defs/count", "description": "Every finding in the group, false positives included."},
+        "findings": {"$ref": "#/$defs/count", "description": "Every finding in the group, false positives and not affected included."},
         "open": {"$ref": "#/$defs/count"},
         "hardening": {"$ref": "#/$defs/count"},
         "accepted": {"$ref": "#/$defs/count"},
         "resolved": {"$ref": "#/$defs/count"},
-        "false_positives": {"$ref": "#/$defs/count"},
+        "false_positives": {"$ref": "#/$defs/count", "description": "Findings whose claim was judged wrong (validity false_positive)."},
+        "not_affected": {"$ref": "#/$defs/count", "description": "Real issues judged inapplicable here (validity not_affected); disjoint from false_positives."},
         "open_by_severity": {
           "description": "Open findings by effective severity. The five rated keys are always present; unrated appears only when at least one open finding has no severity.",
           "type": "object",
