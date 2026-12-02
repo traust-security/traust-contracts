@@ -107,6 +107,23 @@
         "current_decided": {
           "description": "Whether a judgment stands on the finding, stamped by core's write doors from the fold.",
           "type": "boolean"
+        },
+        "current_validity": {
+          "description": "The finding's validity, stamped by core's write doors from the fold beside current_state: what tells a refuted claim (false_positive) from a real issue that does not apply (not_affected), both in the false_positive state. Null is no answer: undecided, or a judgment without validity.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "confirmed",
+            "corrected",
+            "false_positive",
+            "not_verified",
+            "hardening",
+            "not_affected",
+            "true_positive",
+            null
+          ]
         }
       }
     },

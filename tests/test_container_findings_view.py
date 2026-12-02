@@ -301,6 +301,7 @@ def _records() -> dict[str, Any]:
     [
         ("scanner-severity", ("occurrence", "severity")),
         ("validity", ("disposition", "validity")),
+        ("validity", ("finding", "current_validity")),
         ("disposition-resolution", ("disposition", "resolution")),
         ("disposition-assurance", ("disposition", "assurance")),
         ("severity", ("disposition", "severity")),

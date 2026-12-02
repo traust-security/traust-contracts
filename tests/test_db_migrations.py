@@ -8,6 +8,7 @@ without touching the database; and an applied upgrade never loses a row.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import sqlite3
 from pathlib import Path
@@ -28,6 +29,7 @@ SHIPPED = [
     "0003_run_order_input",
     "0004_run_order_lease_generation",
     "0005_component_target_purl",
+    "0006_finding_current_validity",
 ]
 NOTE = "-- a future additive upgrade\nALTER TABLE {table} ADD COLUMN note TEXT;\n"
 
@@ -131,6 +133,48 @@ def test_the_shipped_state_script_adds_the_projection_columns() -> None:
         "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'ops_run_order'"
     ).fetchall()
     assert "idx_ops_run_order_asset_state" in {row[0] for row in ops_indexes}
+
+
+VALIDITY = json.loads((Path(__file__).parents[1] / "enums/v1/validity.json").read_text())
+
+
+def test_an_existing_finding_keeps_its_row_and_has_no_current_validity_until_stamped(
+    tmp_path: Path,
+) -> None:
+    """0006 on a store that already holds findings: the rows survive unchanged, the new
+    column is NULL (no answer) until core's data channel stamps it, and only the validity
+    registry's values are accepted."""
+    conn = _sqlite()
+    shipped = {path.stem: path for path in migrations.upgrade_files("sqlite")}
+    script = shipped["0006_finding_current_validity"]
+    upgrades = tmp_path / "sqlite" / "upgrades"
+    upgrades.mkdir(parents=True)
+    for name, path in shipped.items():
+        if name < script.stem:
+            (upgrades / path.name).write_bytes(path.read_bytes())
+    migrations.run_upgrades(conn, "sqlite", root=tmp_path)
+    conn.execute("INSERT INTO repository (url, public) VALUES (?, 1)", ("https://example.com/r1",))
+    repo = conn.execute("SELECT id FROM repository").fetchone()[0]
+    conn.execute(
+        "INSERT INTO finding (repository_id, fingerprint_algo, fingerprint, title, current_state)"
+        " VALUES (?, 'sha256', 'a1', 't', 'false_positive')",
+        (repo,),
+    )
+    before = conn.execute("SELECT * FROM finding").fetchall()
+
+    (upgrades / script.name).write_bytes(script.read_bytes())
+    applied = migrations.run_upgrades(conn, "sqlite", root=tmp_path)
+
+    assert [u.name for u in applied] == ["0006_finding_current_validity"]
+    after = conn.execute("SELECT * FROM finding").fetchall()
+    assert [row[:-1] for row in after] == before
+    assert [row[-1] for row in after] == [None]
+    updated = conn.execute("SELECT updated_at FROM finding").fetchone()
+    for value in VALIDITY["values"]:  # the registry's vocabulary, historical values included
+        conn.execute("UPDATE finding SET current_validity = ?", (value,))
+    assert conn.execute("SELECT updated_at FROM finding").fetchone() == updated  # a stamp
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE finding SET current_validity = 'refuted'")
 
 
 def test_stamp_channel_brings_a_pre_channel_store_on_at_the_head() -> None:
@@ -600,7 +644,7 @@ def test_postgres_stamps_applies_and_preserves(postgres_dsn: str, tmp_path: Path
             (path.stem, _sha256(path)) for path in migrations.upgrade_files("postgres")
         ]
 
-        channel = _write_channel(tmp_path, "0006_add_note.sql", NOTE)
+        channel = _write_channel(tmp_path, "0007_add_note.sql", NOTE)
         for dialect in ("postgres", "sqlite"):  # the fixture channel carries the shipped scripts
             for path in migrations.upgrade_files(dialect):
                 target = channel / dialect / "upgrades" / path.name
@@ -610,14 +654,14 @@ def test_postgres_stamps_applies_and_preserves(postgres_dsn: str, tmp_path: Path
         before = conn.execute("SELECT * FROM traust.repository").fetchall()
 
         applied = migrations.run_upgrades(conn, "postgres", root=channel)
-        assert [u.name for u in applied] == ["0006_add_note"]
+        assert [u.name for u in applied] == ["0007_add_note"]
 
         after = conn.execute("SELECT * FROM traust.repository").fetchall()
         assert [row[:-1] for row in after] == before
         assert all(row[-1] is None for row in after)
-        script = channel / "postgres" / "upgrades" / "0006_add_note.sql"
+        script = channel / "postgres" / "upgrades" / "0007_add_note.sql"
         stamps = conn.execute("SELECT name, sha256 FROM traust.db_upgrade").fetchall()
-        assert ("0006_add_note", _sha256(script)) in stamps
+        assert ("0007_add_note", _sha256(script)) in stamps
         assert migrations.run_upgrades(conn, "postgres", root=channel) == []
         assert migrations.run_upgrades(conn, "postgres", root=channel) == []
     finally:
