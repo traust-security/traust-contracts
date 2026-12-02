@@ -34,6 +34,7 @@ class TriageSummary(ContractModel):
     duplicates: int
     by_severity: SeverityCounts
     needs_manual_test: int = 0
+    not_affected: int = 0
 
 
 class VoteBreakdown(ContractModel):
@@ -41,6 +42,7 @@ class VoteBreakdown(ContractModel):
     hardening: int
     false_positive: int
     cannot_verify: int
+    not_affected: int = 0
 
 
 class TriageFinding(ContractModel):

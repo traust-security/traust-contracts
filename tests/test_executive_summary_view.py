@@ -51,6 +51,7 @@ def _tally() -> dict[str, Any]:
         "resolved": 0,
         "risk_accepted": 0,
         "false_positive": 0,
+        "not_affected": 0,
         "execution_proven": 0,
         "unverified": 1,
         "decided": 0,

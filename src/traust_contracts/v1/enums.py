@@ -177,6 +177,7 @@ class Verdict(StrEnum):
     HARDENING = "hardening"
     UNDETERMINED = "undetermined"
     FALSE_POSITIVE = "false_positive"
+    NOT_AFFECTED = "not_affected"
     DUPLICATE = "duplicate"
 
 

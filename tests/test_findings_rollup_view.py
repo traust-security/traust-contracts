@@ -31,6 +31,7 @@ def _tally() -> dict[str, Any]:
         "resolved": 4,
         "risk_accepted": 1,
         "false_positive": 2,
+        "not_affected": 1,
         "execution_proven": 1,
         "unverified": 2,
         "decided": 7,
@@ -82,6 +83,7 @@ def document() -> dict[str, Any]:
                 "accepted": 0,
                 "resolved": 1,
                 "false_positives": 0,
+                "not_affected": 0,
                 "open_by_severity": {**{s: 0 for s in SEVERITIES}, "high": 2, "unrated": 1},
             },
             {
@@ -92,6 +94,7 @@ def document() -> dict[str, Any]:
                 "accepted": 0,
                 "resolved": 1,
                 "false_positives": 0,
+                "not_affected": 0,
                 "open_by_severity": dict.fromkeys(SEVERITIES, 0),
             },
         ],
@@ -132,6 +135,7 @@ def test_unscoped_empty_portfolio_is_valid(validator: Draft202012Validator) -> N
         "resolved": 0,
         "risk_accepted": 0,
         "false_positive": 0,
+        "not_affected": 0,
         "execution_proven": 0,
         "unverified": 0,
         "decided": 0,
@@ -403,3 +407,14 @@ def test_an_unknown_cvss_source_is_rejected(
     document["top"][0]["cvss_source"] = source
     with pytest.raises(ValidationError):
         validator.validate(document)
+
+
+@pytest.mark.parametrize("where", ["tally", "category"])
+def test_not_affected_is_counted_apart_from_false_positives(
+    validator: Draft202012Validator, document: dict[str, Any], where: str
+) -> None:
+    row = document["total"] if where == "tally" else document["categories"][0]
+    row["not_affected"] = 2
+    validator.validate(document)
+    del row["not_affected"]
+    assert not validator.is_valid(document)

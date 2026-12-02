@@ -349,7 +349,9 @@ counts each finding in scope once. `products` has one row per product the filter
 finding in a repository several products ship counts under each, so product rows can sum to
 more than `total`. `repositories` has one row per repository in scope, including those with
 no findings. A tally separates `open` (exposure, by severity) from hardening, resolved,
-risk-accepted and false-positive findings; `tracked` is everything but false positives.
+risk-accepted, false-positive and not-affected findings; `tracked` is everything but false
+positives and not-affected findings (`not_affected` counts real issues judged inapplicable here,
+apart from `false_positive`, in the tally and in each category row).
 `top` lists the open critical and high findings. `cvss_score` is an exact decimal string from
 0 to 10 in its shortest fixed-point form (compare as decimals), or null when unscored. `categories` counts findings per category label (null key =
 unlabelled); its `open_by_severity` always carries the five rated keys and carries `unrated`
@@ -916,6 +918,16 @@ For true-positive weaknesses it requires exclusion rule `13` (integer or string)
 and rejects non-null severity; omitted severity remains valid. Conversely, a true
 positive carrying rule `13` must explicitly declare `kind: weakness`. These
 cross-field constraints apply only to canonical writes, not historical reads.
+
+Triage verdicts map to validity: `true_positive` → `confirmed`, `false_positive` →
+`false_positive` (the reported claim is wrong) and `not_affected` → `not_affected` (the
+issue is real but does not apply to this repository, version or deployment, e.g. a
+vendor not-affected statement for this release or a cited path that never reaches the
+vulnerable code). Both refutations need the same bound evidence; the canonical-write
+profile requires a `not_affected` verdict to state it in `rationale` and to carry no
+severity or exclusion rule. `summary.not_affected` and the `not_affected` vote counter
+are optional, so triage documents written before the verdict existed stay valid, and the
+findings-rollup tally counts `not_affected` separately from `false_positive`.
 
 Summary keys and verifier vote counters are unchanged. `summary.hardening` counts
 historical hardening verdicts or true positives with kind weakness;

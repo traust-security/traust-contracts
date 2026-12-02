@@ -7,6 +7,7 @@
     "hardening",
     "undetermined",
     "false_positive",
+    "not_affected",
     "duplicate"
   ],
   "used_in_schemas": [
@@ -16,7 +17,8 @@
     "true_positive": "Triage judged the reported claim to be real; decision validity is confirmed.",
     "hardening": "Historical triage verdict for a real defense-in-depth weakness.",
     "undetermined": "Triage did not reach a validity answer; requires review.",
-    "false_positive": "Triage judged the reported claim to be wrong.",
+    "false_positive": "Triage judged the reported claim to be wrong; decision validity is false_positive.",
+    "not_affected": "Triage judged a real issue inapplicable to this repository, version or deployment, on bound evidence; decision validity is not_affected.",
     "duplicate": "The report duplicates an existing finding; it does not create a validity decision."
   },
   "standard": {
