@@ -45,6 +45,7 @@ EXAMPLE = {
         "password_env": "TRAUST_DB_PASSWORD",
     },
     "artifacts": {"path": "artifacts"},
+    "retention": {"artifacts": {"repo-liveness": "7d", "insight-builds": "3d"}},
     "identity": {"trust_local": True, "admins": ["alice@example.com"]},
     "ledger": {"key_path": "keys/ledger.pem", "public_key_path": "keys/ledger.pub"},
     "budgets": [{"lane": "diff-scan", "monthly_usd": "200", "enforcement": "enforced"}],
@@ -150,6 +151,46 @@ def test_artifact_storage_config_is_selectable(artifacts: dict) -> None:
 def test_artifact_storage_config_rejects_invalid_or_ambiguous_values(artifacts: dict) -> None:
     with pytest.raises(jsonschema.ValidationError):
         _validate({"artifacts": artifacts})
+
+
+@pytest.mark.parametrize(
+    "artifacts",
+    [
+        {"repo-liveness": "7d"},
+        {"repo-liveness": "7d", "insight-builds": "3d"},
+        {"report": "90d", "code-facts": "12h", "session-task": "30m"},
+        {},
+    ],
+)
+def test_artifact_retention_windows_are_selectable(artifacts: dict) -> None:
+    _validate({"retention": {"artifacts": artifacts}})
+
+
+def test_artifact_retention_takes_days_no_other_section_sets() -> None:
+    """The duration vocabulary is the pack's: minutes, hours, days, a positive whole number."""
+    for window in ("1m", "24h", "7d", "365d"):
+        _validate({"retention": {"artifacts": {"repo-liveness": window}}})
+    for window in ("7", "0d", "07d", "1w", "1.5d", "-7d", "7D", "d7", "", 7, None):
+        with pytest.raises(jsonschema.ValidationError):
+            _validate({"retention": {"artifacts": {"repo-liveness": window}}})
+
+
+@pytest.mark.parametrize(
+    "retention",
+    [
+        {"artifacts": {"Repo_Liveness": "7d"}},
+        {"artifacts": {"repo/liveness": "7d"}},
+        {"artifacts": {"1repo": "7d"}},
+        {"artifacts": {"": "7d"}},
+        {"artifacts": {"repo-liveness": "7d"}, "bytes": "7d"},
+        {"artifact": {"repo-liveness": "7d"}},
+        {"artifacts": ["repo-liveness"]},
+        [],
+    ],
+)
+def test_retention_rejects_unknown_keys_and_kind_names(retention: object) -> None:
+    with pytest.raises(jsonschema.ValidationError):
+        _validate({"retention": retention})
 
 
 @pytest.mark.parametrize("outputs", [["stderr"], ["file"], ["stderr", "file"]])
