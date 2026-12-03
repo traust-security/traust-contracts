@@ -70,6 +70,7 @@ def _decision() -> dict[str, Any]:
         "ticket": None,
         "auto_accept_tier": False,
         "occurred_at": AT,
+        "cvss_vector": None,
     }
 
 
@@ -507,5 +508,16 @@ def test_a_challenge_out_of_contract_is_rejected(
 ) -> None:
     _challenged(document)
     change(document)
+    with pytest.raises(ValidationError):
+        validator.validate(document)
+
+
+def test_a_decision_carries_its_challenged_vector_never_a_score(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    decision = _object(document, "decision")
+    decision["cvss_vector"] = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/MAV:L"
+    validator.validate(document)
+    decision["cvss_score"] = "8.4"
     with pytest.raises(ValidationError):
         validator.validate(document)
