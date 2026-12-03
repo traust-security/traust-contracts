@@ -63,12 +63,13 @@ CREATE TABLE IF NOT EXISTS decision_dropped_metric (
     UNIQUE (decision_id, metric)
 );
 
--- INSERT OR REPLACE would delete a conflicting row without firing the delete trigger
+-- INSERT OR REPLACE would delete a conflicting row (by id or by decision and metric)
+-- without firing the delete trigger
 CREATE TRIGGER IF NOT EXISTS decision_dropped_metric_reject_replace
 BEFORE INSERT ON decision_dropped_metric
 WHEN EXISTS (
     SELECT 1 FROM decision_dropped_metric
-    WHERE decision_id = NEW.decision_id AND metric = NEW.metric
+    WHERE id = NEW.id OR (decision_id = NEW.decision_id AND metric = NEW.metric)
 )
 BEGIN
   SELECT RAISE(ABORT, 'decision_dropped_metric rows are append-only');
