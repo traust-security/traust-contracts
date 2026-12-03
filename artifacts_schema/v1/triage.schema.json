@@ -453,25 +453,19 @@
       "additionalProperties": false
     },
     "triage_challenged_vector": {
-      "description": "A triage's challenged vector: each changed metric cites a `citation` or a bound `impact_row`, nothing else.",
-      "allOf": [
-        { "$ref": "#/$defs/challenged_vector" },
-        { "properties": { "metrics": { "items": { "properties": { "evidence": { "items": { "properties": { "kind": { "anyOf": [{ "const": "citation" }, { "const": "impact_row" }] } } } } } } } } }
-      ]
+      "$ref": "#/$defs/challenged_vector",
+      "description": "A triage's challenged vector: each changed metric cites a `citation` or a bound `impact_row`, nothing else. Its shape is `challenged_vector`'s; the sibling `properties` only narrow the evidence kind.",
+      "properties": { "metrics": { "items": { "properties": { "evidence": { "items": { "properties": { "kind": { "anyOf": [{ "const": "citation" }, { "const": "impact_row" }] } } } } } } } }
     },
     "validation_challenged_vector": {
-      "description": "A validation's challenged vector: each changed metric cites a `validation_step` of the same run, nothing else.",
-      "allOf": [
-        { "$ref": "#/$defs/challenged_vector" },
-        { "properties": { "metrics": { "items": { "properties": { "evidence": { "items": { "properties": { "kind": { "const": "validation_step" } } } } } } } } }
-      ]
+      "$ref": "#/$defs/challenged_vector",
+      "description": "A validation's challenged vector: each changed metric cites a `validation_step` of the same run, nothing else. Its shape is `challenged_vector`'s; the sibling `properties` only narrow the evidence kind.",
+      "properties": { "metrics": { "items": { "properties": { "evidence": { "items": { "properties": { "kind": { "const": "validation_step" } } } } } } } }
     },
     "fuzz_challenged_vector": {
-      "description": "A fuzz crash's challenged vector: each changed metric cites the crasher's `fuzz_reproducer`, nothing else.",
-      "allOf": [
-        { "$ref": "#/$defs/challenged_vector" },
-        { "properties": { "metrics": { "items": { "properties": { "evidence": { "items": { "properties": { "kind": { "const": "fuzz_reproducer" } } } } } } } } }
-      ]
+      "$ref": "#/$defs/challenged_vector",
+      "description": "A fuzz crash's challenged vector: each changed metric cites the crasher's `fuzz_reproducer`, nothing else. Its shape is `challenged_vector`'s; the sibling `properties` only narrow the evidence kind.",
+      "properties": { "metrics": { "items": { "properties": { "evidence": { "items": { "properties": { "kind": { "const": "fuzz_reproducer" } } } } } } } }
     },
     "challenged_vector": {
       "type": "object",
@@ -541,7 +535,7 @@
           "additionalProperties": false,
           "properties": {
             "kind": { "const": "impact_row" },
-            "impact_artifact": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", "description": "The recorded impact-analysis artifact's id, which traust-core binds the row by: a lowercase, hyphenated UUID v4, exactly as traust-core generates artifact ids. A path or any other reference is refused." },
+            "impact_artifact": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", "not": { "type": "string", "pattern": "\\s" }, "description": "The recorded impact-analysis artifact's id, which traust-core binds the row by: a lowercase, hyphenated UUID v4, exactly as traust-core generates artifact ids. A path or any other reference is refused. The whitespace guard stops Python validators, where $ matches before a final newline, accepting a trailing newline." },
             "module": { "type": "string", "minLength": 1 },
             "installed_version": { "type": "string", "minLength": 1 }
           }
