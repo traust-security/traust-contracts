@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import Field
+from typing import ClassVar
+
+from pydantic import Field, model_validator
 
 from traust_contracts.v1.enums import FindingKind, Severity, Verdict
 from traust_contracts.v1.models._base import ContractModel
@@ -45,6 +47,59 @@ class VoteBreakdown(ContractModel):
     not_affected: int = 0
 
 
+class MetricEvidence(ContractModel):
+    """One piece of evidence for a changed CVSS metric (`metric_evidence`): a `citation`, a
+    bound `impact_row`, a `validation_step` or a `fuzz_reproducer`, by `kind`."""
+
+    kind: str
+    citation: str | None = None
+    impact_artifact: str | None = None
+    module: str | None = None
+    installed_version: str | None = None
+    step_id: str | None = None
+    crasher: str | None = None
+    sha256: str | None = None
+
+    _FIELDS: ClassVar[dict[str, frozenset[str]]] = {
+        "citation": frozenset({"citation"}),
+        "impact_row": frozenset({"impact_artifact", "module", "installed_version"}),
+        "validation_step": frozenset({"step_id"}),
+        "fuzz_reproducer": frozenset({"crasher", "sha256"}),
+    }
+
+    @model_validator(mode="after")
+    def _one_kind(self) -> MetricEvidence:
+        """The schema's oneOf: a known kind with exactly its own fields."""
+        wanted = self._FIELDS.get(self.kind)
+        if wanted is None:
+            raise ValueError(f"unknown metric evidence kind {self.kind!r}")
+        # its own fields all non-null, and no other kind's field supplied, even as null: the
+        # schema refuses both
+        present = {
+            name
+            for name in ("citation", "impact_artifact", "module", "installed_version",
+                         "step_id", "crasher", "sha256")
+            if getattr(self, name) is not None
+        }  # fmt: skip
+        if present != wanted or not (self.model_fields_set - {"kind"}) <= wanted:
+            raise ValueError(f"{self.kind} evidence carries exactly {', '.join(sorted(wanted))}")
+        return self
+
+
+class ChallengedMetric(ContractModel):
+    metric: str
+    value: str
+    rationale: str
+    evidence: list[MetricEvidence]
+
+
+class ChallengedVector(ContractModel):
+    """A proposed CVSS vector and the evidence for each metric it changes; never a score."""
+
+    vector: str
+    metrics: list[ChallengedMetric]
+
+
 class TriageFinding(ContractModel):
     explicit_null_fields = frozenset({"kind"})
 
@@ -77,6 +132,7 @@ class TriageFinding(ContractModel):
     owner_hint: str | None = None
     component: str | None = None
     missing_fields: list[str] = Field(default_factory=list)
+    challenged_vector: ChallengedVector | None = None
 
 
 class TriageReport(ContractModel):

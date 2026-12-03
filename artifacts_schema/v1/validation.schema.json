@@ -597,6 +597,10 @@
             }
           ],
           "description": "P9 chain amplification: membership in a demonstrated attack chain is severity evidence for the constituent — cite it in the severity proposal rationale."
+        },
+        "challenged_vector": {
+          "description": "Changed CVSS metrics this validation proposes for the finding, each citing a `validation_step` of this finding (or a `citation`). It supersedes `severity_validation`'s scores and proposal for severity: traust-core scores the vector itself and admits it only on that evidence. Absent: no challenge.",
+          "$ref": "triage.schema.json#/$defs/challenged_vector"
         }
       }
     },
@@ -854,7 +858,7 @@
             "number",
             "null"
           ],
-          "description": "Score recomputed with demonstrated components substituted into the claimed vector."
+          "description": "Score recomputed with demonstrated components substituted into the claimed vector. Narrative only: traust-core never reads a stated score; a changed vector is `challenged_vector`."
         },
         "delta": {
           "type": [
@@ -893,7 +897,7 @@
               }
             }
           ],
-          "description": "Machine severity-adjustment PROPOSAL (emitted when |delta| >= 1.0 and the finding's evidence_grade is E0/E1/E2 — never E3). Routed to the countersign queue; machines never write disposition.severity."
+          "description": "Machine severity-adjustment PROPOSAL (emitted when |delta| >= 1.0 and the finding's evidence_grade is E0/E1/E2 — never E3). Routed to the countersign queue; machines never write disposition.severity. Superseded by the validated finding's `challenged_vector`, which traust-core scores and admits on its cited steps."
         }
       },
       "description": "P9: severity validated from live observations. Downgrades are as valuable as upgrades (e.g. exploitation demonstrably required cluster-admin)."

@@ -746,6 +746,27 @@ time and the start of an unchanged status without inventing a commit for a missi
 repository. Unqueried has no entry; unknown is not evidence of deletion. No new
 database table is introduced.
 
+## Challenged vector
+
+`triage.schema.json#/$defs/challenged_vector` is how triage, live validation and fuzzing
+challenge a finding's CVSS vector, up or down: the whole proposed vector plus, for each
+metric it changes, a rationale and its evidence (`metric_evidence`). Triage findings,
+validation's `validated_findings[]` and fuzz `crashers[]` (only those naming the
+`finding_id` they confirm) carry it. For an advisory-backed finding the proposal is an
+Environmental vector over the selected authority's Base vector, which stands; for a finding
+with no advisory it is a corrected Base vector. An audit never writes one.
+
+It carries no score or band. traust-core scores the vector with its calculator and admits
+it only on evidence bound to the same finding, commit and dependency version: a `citation`
+the verdict-citations lint verifies, an `impact_row` (`impact_artifact`, `module`,
+`installed_version`), a `validation_step` of the same validated finding, or a
+`fuzz_reproducer` (`crasher` id and its reproducer `sha256`). Which kinds each producer may
+cite, and that every changed metric is listed, are intake checks in traust-core, not schema
+rules. KEV, EPSS, vote and precondition counts and threat-model matches are never evidence.
+Triage's `severity` and validation's `severity_validation` scores stay readable as
+narrative and never change a severity. A validation `proposal` is still queued for a person,
+who countersigns an evidenced challenge rather than typing its severity.
+
 ## PQC vendor claims
 
 `artifacts_schema/v1/pqc-vendor-claims.schema.json` is a declared reference document
