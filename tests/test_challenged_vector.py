@@ -152,3 +152,34 @@ def test_a_fuzz_challenge_names_the_finding_it_confirms() -> None:
     assert not validator.is_valid(report)  # a crash that mints a finding has no vector to challenge
     crasher["finding_id"] = "7d8f2c1e-5a4b-4c3d-9e8f-1a2b3c4d5e6f"
     validator.validate(report)
+
+
+@pytest.mark.parametrize("citation", ["Makefile:12", "deploy/Dockerfile:4-6", "pkg/a.go:3"])
+def test_an_extensionless_file_is_citable(citation: str) -> None:
+    challenged = copy.deepcopy(ENVIRONMENTAL)
+    challenged["metrics"][0]["evidence"] = [{"kind": "citation", "citation": citation}]
+    _canonical_write_validator("triage").validate(_triage(challenged_vector=challenged))
+
+
+def test_a_v4_supplemental_value_validates() -> None:
+    challenged = {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/U:Amber",
+        "metrics": [{**ENVIRONMENTAL["metrics"][0], "metric": "U", "value": "Amber"}],
+    }
+    _canonical_write_validator("triage").validate(_triage(challenged_vector=challenged))
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        {"kind": "citation"},
+        {"kind": "citation", "citation": "a.go:1", "step_id": "s1"},
+        {"kind": "impact_row", "module": "m"},
+        {"kind": "kev"},
+    ],
+)
+def test_the_model_refuses_what_the_schema_refuses(evidence: dict[str, Any]) -> None:
+    challenged = copy.deepcopy(ENVIRONMENTAL)
+    challenged["metrics"][0]["evidence"] = [evidence]
+    with pytest.raises(ValueError):
+        ChallengedVector.from_dict(challenged)

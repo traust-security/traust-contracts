@@ -225,7 +225,7 @@ def test_an_existing_decision_keeps_its_row_and_has_no_challenged_vector(tmp_pat
         ("CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N")
     ):
         conn.execute(with_vector, (finding, f"k{key + 1}", vector))
-    for bad in ("7.5", "AV:N/AC:L", "CVSS:3.1", ""):
+    for bad in ("7.5", "AV:N/AC:L", "CVSS:3.1", "CVSS:4.1/AV:N", "CVSS:3.2/AV:N", ""):
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute(with_vector, (finding, f"bad-{bad}", bad))
     reapplied = conn.execute("SELECT id FROM decision WHERE statement_key = 'k1'").fetchone()[0]
@@ -235,12 +235,18 @@ def test_an_existing_decision_keeps_its_row_and_has_no_challenged_vector(tmp_pat
             " VALUES (?, ?, 'L', ?)",
             (reapplied, metric, reason),
         )
-    with pytest.raises(sqlite3.IntegrityError):  # one drop per metric per decision
-        conn.execute(
-            "INSERT INTO decision_dropped_metric (decision_id, metric, prior_value, reason)"
-            " VALUES (?, 'MAV', 'N', 'different_commit')",
-            (reapplied,),
-        )
+    for verb in ("INSERT", "INSERT OR REPLACE"):  # one drop per metric, never replaced
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                f"{verb} INTO decision_dropped_metric (decision_id, metric, prior_value, reason)"
+                " VALUES (?, 'MAV', 'N', 'different_commit')",
+                (reapplied,),
+            )
+    assert conn.execute(
+        "SELECT prior_value FROM decision_dropped_metric WHERE metric = 'MAV'"
+    ).fetchall() == [("L",)]
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):  # the vector is judged
+        conn.execute("UPDATE decision SET cvss_vector = 'CVSS:3.1/AV:L' WHERE statement_key = 'k1'")
     for statement in (
         "UPDATE decision_dropped_metric SET prior_value = 'N'",
         "DELETE FROM decision_dropped_metric",

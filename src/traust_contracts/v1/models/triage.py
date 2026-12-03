@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import Field
+from typing import ClassVar
+
+from pydantic import Field, model_validator
 
 from traust_contracts.v1.enums import FindingKind, Severity, Verdict
 from traust_contracts.v1.models._base import ContractModel
@@ -57,6 +59,29 @@ class MetricEvidence(ContractModel):
     step_id: str | None = None
     crasher: str | None = None
     sha256: str | None = None
+
+    _FIELDS: ClassVar[dict[str, frozenset[str]]] = {
+        "citation": frozenset({"citation"}),
+        "impact_row": frozenset({"impact_artifact", "module", "installed_version"}),
+        "validation_step": frozenset({"step_id"}),
+        "fuzz_reproducer": frozenset({"crasher", "sha256"}),
+    }
+
+    @model_validator(mode="after")
+    def _one_kind(self) -> MetricEvidence:
+        """The schema's oneOf: a known kind with exactly its own fields."""
+        wanted = self._FIELDS.get(self.kind)
+        if wanted is None:
+            raise ValueError(f"unknown metric evidence kind {self.kind!r}")
+        given = {
+            name
+            for name in ("citation", "impact_artifact", "module", "installed_version",
+                         "step_id", "crasher", "sha256")
+            if getattr(self, name) is not None
+        }  # fmt: skip
+        if given != wanted:
+            raise ValueError(f"{self.kind} evidence carries exactly {', '.join(sorted(wanted))}")
+        return self
 
 
 class ChallengedMetric(ContractModel):
