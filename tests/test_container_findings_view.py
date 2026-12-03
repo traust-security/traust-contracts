@@ -70,7 +70,7 @@ def _decision() -> dict[str, Any]:
         "ticket": None,
         "auto_accept_tier": False,
         "occurred_at": AT,
-        "cvss_vector": None,
+        "challenged_cvss_vector": None,
     }
 
 
@@ -470,7 +470,7 @@ def test_a_reapplied_challenge_lists_its_dropped_metrics(
 ) -> None:
     _challenged(document)
     _object(document, "cvss")["challenge"]["dropped"] = [
-        {"metric": "MPR", "prior_value": "H", "reason": "different_commit"}
+        {"metric": "MPR", "prior_value": "H", "reason": "commit_mismatch"}
     ]
     validator.validate(document)
 
@@ -511,7 +511,7 @@ def test_a_reapplied_challenge_lists_its_dropped_metrics(
         ),
         pytest.param(
             lambda d: _object(d, "cvss")["challenge"].update(
-                dropped=[{"metric": "MAV", "prior_value": "L", "reason": "stale"}]
+                dropped=[{"metric": "MAV", "prior_value": "L", "reason": "different_commit"}]
             ),
             id="an unregistered drop reason",
         ),
@@ -530,9 +530,9 @@ def test_a_decision_carries_its_challenged_vector_never_a_score(
     validator: Draft202012Validator, document: dict[str, Any]
 ) -> None:
     decision = _object(document, "decision")
-    decision["cvss_vector"] = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/MAV:L"
+    decision["challenged_cvss_vector"] = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/MAV:L"
     validator.validate(document)
-    decision["cvss_vector"] = "8.4"  # a score is never a vector
+    decision["challenged_cvss_vector"] = "8.4"  # a score is never a vector
     with pytest.raises(ValidationError):
         validator.validate(document)
 
@@ -555,4 +555,13 @@ def test_a_corrected_base_is_only_a_finding_with_no_advisory(
     validator.validate(document)
     _object(document, "finding_view")["finding"]["advisory_id"] = ADVISORY
     with pytest.raises(ValidationError):
+        validator.validate(document)
+
+
+def test_the_decision_record_names_its_vector_challenged(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    decision = _object(document, "decision")
+    decision["cvss_vector"] = decision.pop("challenged_cvss_vector")
+    with pytest.raises(ValidationError):  # the scanner's name means the observed vector
         validator.validate(document)
