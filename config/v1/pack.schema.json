@@ -131,6 +131,7 @@
                   "execution",
                   "locations",
                   "overrides",
+                  "ownership",
                   "impact",
                   "model-registry"
                 ]
