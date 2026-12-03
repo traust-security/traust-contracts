@@ -11,6 +11,13 @@
 -- Existing decisions keep it NULL: no challenge. The decision service is the sole writer and
 -- checks the vector and its evidence; the CHECK keeps only the version prefix.
 --
+-- Score contract: when a decision carries challenged_cvss_vector, the score and band core's
+-- calculator computes from that vector are what a consumer trusts. Core refuses a decision
+-- carrying both a severity and a challenged_cvss_vector on every path that writes one (an
+-- assessment's proposal, a person's countersign through the service or REST, a restatement,
+-- core's re-application), so no stored severity can disagree with the vector. A lowering
+-- still waits for a person's countersign before the finding counts at it (D17).
+--
 -- decision_divergence: for a re-application, each environmental metric of the admitting
 -- decision's vector that it no longer carries, and why (divergence-reason). Only the reason
 -- is a fact the stored vectors can't derive: the metric's prior value is read from the
