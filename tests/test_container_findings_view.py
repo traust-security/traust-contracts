@@ -70,6 +70,7 @@ def _decision() -> dict[str, Any]:
         "ticket": None,
         "auto_accept_tier": False,
         "occurred_at": AT,
+        "cvss_vector": None,
     }
 
 
@@ -141,6 +142,7 @@ def document() -> dict[str, Any]:
                         "authority_scores": [],
                         "selected": None,
                         "conflict": False,
+                        "challenge": None,
                     },
                     "sla_due": None,
                     "first_reported_at": AT,
@@ -352,7 +354,8 @@ def _authority(document: dict[str, Any]) -> dict[str, Any]:
     cvss = _object(document, "cvss")
     cvss.update(
         basis="authority",
-        authority_scores=[NIST, {**NIST, "source": "cna", "scored_by": "example-cna"}],
+        # copies: a test that edits a statement must not edit NIST for the tests after it
+        authority_scores=[{**NIST}, {**NIST, "source": "cna", "scored_by": "example-cna"}],
         selected={**NIST, "reason": "precedence"},
     )
     _object(document, "finding_view")["effective_severity"] = "critical"
@@ -419,5 +422,137 @@ def test_a_statement_carries_nothing_unknown(
     validator: Draft202012Validator, document: dict[str, Any]
 ) -> None:
     _object(_authority(document), "cvss")["authority_scores"][0]["reason"] = "precedence"
+    with pytest.raises(ValidationError):
+        validator.validate(document)
+
+
+D = "6c0a3f1e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"
+ADVISORY = "1b2c3d4e-5f60-4718-9a2b-3c4d5e6f7a8b"
+
+
+def _challenged(document: dict[str, Any], status: str = "applied") -> dict[str, Any]:
+    """The authority example with an admitted Environmental challenge: MAV:L lowers NIST's
+    9.8 to 8.4, and the authority's Base statement stays visible beside it."""
+    _authority(document)
+    _object(document, "finding_view")["finding"]["advisory_id"] = ADVISORY
+    cvss = _object(document, "cvss")
+    cvss["challenge"] = {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/MAV:L",
+        "score": "8.4",
+        "severity": "high",
+        "basis": "environmental",
+        "status": status,
+        "decision_id": D,
+        "dropped": [],
+    }
+    if status == "applied":
+        cvss["basis"] = "environmental"
+        _object(document, "finding_view")["effective_severity"] = "high"
+    return document
+
+
+def test_an_applied_challenge_sets_the_effective_severity_and_keeps_the_authority(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    validator.validate(_challenged(document))
+    assert _object(document, "cvss")["selected"]["band"] == "critical"  # still visible
+
+
+def test_a_lowering_awaiting_countersign_leaves_the_authority_band(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    validator.validate(_challenged(document, status="awaiting_signoff"))
+    assert _object(document, "finding_view")["effective_severity"] == "critical"
+
+
+def test_a_reapplied_challenge_lists_its_dropped_metrics(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    _challenged(document)
+    _object(document, "cvss")["challenge"]["dropped"] = [
+        {"metric": "MPR", "prior_value": "H", "reason": "different_commit"}
+    ]
+    validator.validate(document)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(lambda d: _object(d, "cvss").update(challenge=None), id="no challenge"),
+        pytest.param(
+            lambda d: _object(d, "cvss")["challenge"].update(status="awaiting_signoff"),
+            id="an environmental basis on a waiting lowering",
+        ),
+        pytest.param(
+            lambda d: _object(d, "finding_view").update(effective_severity="critical"),
+            id="a severity other than the challenge's band",
+        ),
+        pytest.param(
+            lambda d: _object(d, "cvss").update(basis="corrected_base"),
+            id="a basis other than the challenge's",
+        ),
+        pytest.param(
+            lambda d: _object(d, "cvss")["challenge"].pop("score"), id="no calculator score"
+        ),
+        pytest.param(
+            lambda d: _object(d, "cvss")["challenge"].update(score=None), id="a null score"
+        ),
+        pytest.param(
+            lambda d: _object(d, "finding_view")["finding"].update(advisory_id=None),
+            id="an environmental challenge with no advisory",
+        ),
+        pytest.param(lambda d: _object(d, "cvss").update(selected=None), id="no published Base"),
+        pytest.param(
+            lambda d: _object(d, "cvss").update(basis="authority"),
+            id="an applied challenge beside another basis",
+        ),
+        pytest.param(
+            lambda d: _object(d, "cvss")["challenge"].update(kev=True), id="an unknown field"
+        ),
+        pytest.param(
+            lambda d: _object(d, "cvss")["challenge"].update(
+                dropped=[{"metric": "MAV", "prior_value": "L", "reason": "stale"}]
+            ),
+            id="an unregistered drop reason",
+        ),
+    ],
+)
+def test_a_challenge_out_of_contract_is_rejected(
+    validator: Draft202012Validator, document: dict[str, Any], change: Any
+) -> None:
+    _challenged(document)
+    change(document)
+    with pytest.raises(ValidationError):
+        validator.validate(document)
+
+
+def test_a_decision_carries_its_challenged_vector_never_a_score(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    decision = _object(document, "decision")
+    decision["cvss_vector"] = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/MAV:L"
+    validator.validate(document)
+    decision["cvss_vector"] = "8.4"  # a score is never a vector
+    with pytest.raises(ValidationError):
+        validator.validate(document)
+
+
+def test_a_corrected_base_is_only_a_finding_with_no_advisory(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    cvss = _object(document, "cvss")
+    cvss["basis"] = "corrected_base"
+    cvss["challenge"] = {
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:N/A:N",
+        "score": "4.9",
+        "severity": "medium",
+        "basis": "corrected_base",
+        "status": "applied",
+        "decision_id": D,
+        "dropped": [],
+    }
+    _object(document, "finding_view")["effective_severity"] = "medium"
+    validator.validate(document)
+    _object(document, "finding_view")["finding"]["advisory_id"] = ADVISORY
     with pytest.raises(ValidationError):
         validator.validate(document)

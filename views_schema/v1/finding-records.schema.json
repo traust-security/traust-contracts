@@ -538,6 +538,348 @@
                 "type": "object",
                 "properties": {
                   "basis": {
+                    "enum": [
+                      "environmental",
+                      "corrected_base"
+                    ]
+                  }
+                },
+                "required": [
+                  "basis"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "cvss": {
+                "properties": {
+                  "challenge": {
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "const": "applied"
+                      }
+                    }
+                  }
+                },
+                "required": [
+                  "challenge"
+                ]
+              },
+              "effective_severity": {
+                "type": "string"
+              }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "cvss": {
+                      "properties": {
+                        "challenge": {
+                          "properties": {
+                            "severity": {
+                              "const": "critical"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "effective_severity": {
+                      "const": "critical"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "cvss": {
+                      "properties": {
+                        "challenge": {
+                          "properties": {
+                            "severity": {
+                              "const": "high"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "effective_severity": {
+                      "const": "high"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "cvss": {
+                      "properties": {
+                        "challenge": {
+                          "properties": {
+                            "severity": {
+                              "const": "medium"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "effective_severity": {
+                      "const": "medium"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "cvss": {
+                      "properties": {
+                        "challenge": {
+                          "properties": {
+                            "severity": {
+                              "const": "low"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "effective_severity": {
+                      "const": "low"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "cvss": {
+                      "properties": {
+                        "challenge": {
+                          "properties": {
+                            "severity": {
+                              "const": "informational"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "effective_severity": {
+                      "const": "informational"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "cvss": {
+                      "properties": {
+                        "basis": {
+                          "const": "environmental"
+                        }
+                      }
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "cvss": {
+                      "properties": {
+                        "challenge": {
+                          "properties": {
+                            "basis": {
+                              "const": "environmental"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "cvss": {
+                      "properties": {
+                        "basis": {
+                          "const": "corrected_base"
+                        }
+                      }
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "cvss": {
+                      "properties": {
+                        "challenge": {
+                          "properties": {
+                            "basis": {
+                              "const": "corrected_base"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "description": "A challenged basis follows an applied challenge: the effective severity is its band, and the basis is the challenge's own."
+        },
+        {
+          "if": {
+            "properties": {
+              "cvss": {
+                "type": "object",
+                "properties": {
+                  "challenge": {
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "const": "applied"
+                      }
+                    },
+                    "required": [
+                      "status"
+                    ]
+                  }
+                },
+                "required": [
+                  "challenge"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "cvss": {
+                "properties": {
+                  "basis": {
+                    "enum": [
+                      "environmental",
+                      "corrected_base"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "description": "An applied challenge is the effective severity's basis: it is never shown applied beside another basis."
+        },
+        {
+          "if": {
+            "properties": {
+              "cvss": {
+                "type": "object",
+                "properties": {
+                  "challenge": {
+                    "type": "object",
+                    "properties": {
+                      "basis": {
+                        "const": "environmental"
+                      }
+                    },
+                    "required": [
+                      "basis"
+                    ]
+                  }
+                },
+                "required": [
+                  "challenge"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "finding": {
+                "properties": {
+                  "advisory_id": {
+                    "type": "string"
+                  }
+                }
+              },
+              "cvss": {
+                "properties": {
+                  "selected": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          },
+          "description": "An environmental challenge is over an advisory's published Base vector: the finding names its advisory and the selected statement stays visible."
+        },
+        {
+          "if": {
+            "properties": {
+              "cvss": {
+                "type": "object",
+                "properties": {
+                  "challenge": {
+                    "type": "object",
+                    "properties": {
+                      "basis": {
+                        "const": "corrected_base"
+                      }
+                    },
+                    "required": [
+                      "basis"
+                    ]
+                  }
+                },
+                "required": [
+                  "challenge"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "finding": {
+                "properties": {
+                  "advisory_id": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          },
+          "description": "A corrected Base vector is only ever a finding with no advisory's own."
+        },
+        {
+          "if": {
+            "properties": {
+              "cvss": {
+                "type": "object",
+                "properties": {
+                  "basis": {
                     "const": "computed"
                   }
                 },
@@ -585,7 +927,9 @@
                   "basis": {
                     "enum": [
                       "computed",
-                      "authority"
+                      "authority",
+                      "environmental",
+                      "corrected_base"
                     ]
                   }
                 }
@@ -643,7 +987,9 @@
                           "computed",
                           "scanner",
                           "judgement",
-                          "authority"
+                          "authority",
+                          "environmental",
+                          "corrected_base"
                         ]
                       }
                     }
@@ -842,7 +1188,8 @@
         "rationale",
         "ticket",
         "auto_accept_tier",
-        "occurred_at"
+        "occurred_at",
+        "cvss_vector"
       ],
       "additionalProperties": false,
       "properties": {
@@ -967,6 +1314,11 @@
         "occurred_at": {
           "type": "string",
           "format": "date-time"
+        },
+        "cvss_vector": {
+          "type": ["string", "null"],
+          "pattern": "^CVSS:(3\\.0|3\\.1|4\\.0)/",
+          "description": "The challenged vector the decision holds (decision.cvss_vector): a proposal Core admitted, a person's countersign of one, or Core's re-application on a new published Base vector. Never a score; null when none."
         }
       }
     },
@@ -1006,9 +1358,11 @@
             "scanner",
             "judgement",
             "unrated",
-            "authority"
+            "authority",
+            "environmental",
+            "corrected_base"
           ],
-          "description": "Which source won the effective severity: `authority` is the selected authority statement's band."
+          "description": "Which source won the effective severity: `authority` is the selected authority statement's band; `environmental` (an advisory-backed finding) and `corrected_base` (a finding with no advisory) are an applied challenged vector's band (`challenge`)."
         },
         "authority_scores": {
           "type": "array",
@@ -1031,6 +1385,17 @@
         "conflict": {
           "type": "boolean",
           "description": "True when two authorities' 3.x statements of the same version fall in different bands."
+        },
+        "challenge": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/cvss_challenge"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The admitted challenged vector the finding's severity follows or awaits; null when none was admitted. `score`, `vector` and `selected` keep the occurrence's and the authority's Base statement visible beside it."
         }
       },
       "required": [
@@ -1040,8 +1405,73 @@
         "basis",
         "authority_scores",
         "selected",
-        "conflict"
+        "conflict",
+        "challenge"
       ],
+      "additionalProperties": false
+    },
+    "cvss_challenge": {
+      "type": "object",
+      "description": "An admitted challenged vector (triage, live validation or fuzzing), scored by Core's calculator. A raise applies at once; a lowering waits for a person's countersign (D17). On a new published Base vector Core re-applies its cited environmental metrics, rescores, and lists any metric whose evidence no longer binds in `dropped` (D18).",
+      "properties": {
+        "vector": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The admitted vector; after a re-application, the cited environmental metrics on the current published Base vector."
+        },
+        "score": {
+          "$ref": "https://example.com/traust-contracts/views_schema/v1/findings-rollup.schema.json#/$defs/top_finding/properties/cvss_score",
+          "type": "string",
+          "description": "Never null: Core admits only a vector its calculator scores."
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["critical", "high", "medium", "low", "informational"],
+          "description": "The band Core's calculator gives the vector."
+        },
+        "basis": {
+          "type": "string",
+          "enum": ["environmental", "corrected_base"],
+          "description": "`environmental` over an advisory's published Base vector, which stands; `corrected_base` for a finding with no advisory."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["applied", "awaiting_signoff"],
+          "description": "`applied`: the effective severity follows it (a raise, or a countersigned lowering). `awaiting_signoff`: a lowering waiting for a person's countersign; the severity it would replace stands."
+        },
+        "decision_id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The decision that holds it."
+        },
+        "dropped": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/cvss_dropped_metric"
+          },
+          "description": "Environmental metrics a re-application dropped; empty when none."
+        }
+      },
+      "required": ["vector", "score", "severity", "basis", "status", "decision_id", "dropped"],
+      "additionalProperties": false
+    },
+    "cvss_dropped_metric": {
+      "type": "object",
+      "properties": {
+        "metric": {
+          "type": "string",
+          "minLength": 1
+        },
+        "prior_value": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "enum": ["different_commit", "different_version", "metric_not_in_version"]
+        }
+      },
+      "required": ["metric", "prior_value", "reason"],
       "additionalProperties": false
     },
     "cvss_statement": {
