@@ -767,6 +767,15 @@ Triage's `severity` and validation's `severity_validation` scores stay readable 
 narrative and never change a severity. A validation `proposal` is still queued for a person,
 who countersigns an evidenced challenge rather than typing its severity.
 
+traust-core records an admitted vector on `decision.challenged_cvss_vector`, and what a
+re-application on a new published Base vector no longer carries in `decision_divergence`
+(`divergence-reason`). **Score contract:** when a decision carries `challenged_cvss_vector`,
+the score and band traust-core's calculator computes from that vector are what a consumer
+trusts. traust-core refuses a decision carrying both a `severity` and a
+`challenged_cvss_vector` on every path that writes one: an assessment's proposal, a person's
+countersign through the service or REST, a restatement and its own re-application. A lowering
+still waits for a person's countersign before the finding counts at it.
+
 ## PQC vendor claims
 
 `artifacts_schema/v1/pqc-vendor-claims.schema.json` is a declared reference document
