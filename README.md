@@ -757,12 +757,20 @@ Environmental vector over the selected authority's Base vector, which stands; fo
 with no advisory it is a corrected Base vector. An audit never writes one.
 
 It carries no score or band. traust-core scores the vector with its calculator and admits
-it only on evidence bound to the same finding, commit and dependency version: a `citation`
-the verdict-citations lint verifies, an `impact_row` (`impact_artifact`, `module`,
-`installed_version`), a `validation_step` of the same validated finding, or a
-`fuzz_reproducer` (`crasher` id and its reproducer `sha256`). Which kinds each producer may
-cite, and that every changed metric is listed, are intake checks in traust-core, not schema
-rules. KEV, EPSS, vote and precondition counts and threat-model matches are never evidence.
+it only on evidence bound to the same finding, commit and dependency version. Each producer
+cites only its own kinds, and its challenged-vector definition enforces that:
+
+- triage (`triage_challenged_vector`): a `citation` the verdict-citations lint verifies, or an
+  `impact_row` (`impact_artifact`, `module`, `installed_version`). Its `impact_artifact` is the
+  recorded impact-analysis artifact's id, which traust-core binds the row by: a lowercase,
+  hyphenated UUID v4, never a path or other reference;
+- validation (`validation_challenged_vector`): a `validation_step` of the same run;
+- fuzzing (`fuzz_challenged_vector`): the crasher's `fuzz_reproducer` (`crasher` id and its
+  reproducer `sha256`).
+
+A source `citation` is triage-only: validation and fuzzing record against no checkout to
+verify one in. That every changed metric is listed is an intake check in traust-core, not a
+schema rule. KEV, EPSS, vote and precondition counts and threat-model matches are never evidence.
 Triage's `severity` and validation's `severity_validation` scores stay readable as
 narrative and never change a severity. A validation `proposal` is still queued for a person,
 who countersigns an evidenced challenge rather than typing its severity.

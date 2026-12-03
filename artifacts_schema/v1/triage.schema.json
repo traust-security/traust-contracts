@@ -447,10 +447,31 @@
         },
         "challenged_vector": {
           "description": "Changed CVSS metrics this triage proposes for the finding, each citing its evidence (a `citation` the verdict-citations lint verifies, or a bound `impact_row`). Absent: no challenge.",
-          "$ref": "#/$defs/challenged_vector"
+          "$ref": "#/$defs/triage_challenged_vector"
         }
       },
       "additionalProperties": false
+    },
+    "triage_challenged_vector": {
+      "description": "A triage's challenged vector: each changed metric cites a `citation` or a bound `impact_row`, nothing else.",
+      "allOf": [
+        { "$ref": "#/$defs/challenged_vector" },
+        { "properties": { "metrics": { "items": { "properties": { "evidence": { "items": { "properties": { "kind": { "anyOf": [{ "const": "citation" }, { "const": "impact_row" }] } } } } } } } } }
+      ]
+    },
+    "validation_challenged_vector": {
+      "description": "A validation's challenged vector: each changed metric cites a `validation_step` of the same run, nothing else.",
+      "allOf": [
+        { "$ref": "#/$defs/challenged_vector" },
+        { "properties": { "metrics": { "items": { "properties": { "evidence": { "items": { "properties": { "kind": { "const": "validation_step" } } } } } } } } }
+      ]
+    },
+    "fuzz_challenged_vector": {
+      "description": "A fuzz crash's challenged vector: each changed metric cites the crasher's `fuzz_reproducer`, nothing else.",
+      "allOf": [
+        { "$ref": "#/$defs/challenged_vector" },
+        { "properties": { "metrics": { "items": { "properties": { "evidence": { "items": { "properties": { "kind": { "const": "fuzz_reproducer" } } } } } } } } }
+      ]
     },
     "challenged_vector": {
       "type": "object",
@@ -500,7 +521,7 @@
     },
     "metric_evidence": {
       "type": "object",
-      "description": "One piece of evidence for a changed metric. Which kinds a producer may cite is checked by traust-core at intake: triage cites `citation` or `impact_row`, validation `validation_step` (or `citation`), fuzzing `fuzz_reproducer` (or `citation`).",
+      "description": "One piece of evidence for a changed metric. Each producer cites only its own kinds, which its challenged-vector definition enforces: triage cites `citation` or `impact_row`, validation a `validation_step` of the same run, and fuzzing the crasher's `fuzz_reproducer`. A source `citation` is triage-only: only triage records against a checkout the verdict-citations lint can verify it in.",
       "required": ["kind"],
       "oneOf": [
         {
@@ -520,7 +541,7 @@
           "additionalProperties": false,
           "properties": {
             "kind": { "const": "impact_row" },
-            "impact_artifact": { "type": "string", "pattern": "\\S", "description": "The impact-analysis artifact, as `finding.dependency.impact_artifact` names it." },
+            "impact_artifact": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", "description": "The recorded impact-analysis artifact's id, which traust-core binds the row by: a lowercase, hyphenated UUID v4, exactly as traust-core generates artifact ids. A path or any other reference is refused." },
             "module": { "type": "string", "minLength": 1 },
             "installed_version": { "type": "string", "minLength": 1 }
           }

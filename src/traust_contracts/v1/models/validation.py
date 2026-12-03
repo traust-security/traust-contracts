@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from traust_contracts.v1.enums import EvidenceGrade
 from traust_contracts.v1.models._base import ContractModel
-from traust_contracts.v1.models.triage import ChallengedVector
+from traust_contracts.v1.models.triage import VALIDATION_EVIDENCE, ChallengedVector
 
 
 class TargetFingerprint(ContractModel):
@@ -92,6 +92,12 @@ class ValidatedFinding(ContractModel):
     evidence_grade: EvidenceGrade | str | None = None
     grade_rationale: str | None = None
     challenged_vector: ChallengedVector | None = None
+
+    @model_validator(mode="after")
+    def _validation_evidence(self) -> ValidatedFinding:
+        if self.challenged_vector is not None:
+            self.challenged_vector.cites_only(VALIDATION_EVIDENCE, "validation")
+        return self
 
 
 class AttackChain(ContractModel):

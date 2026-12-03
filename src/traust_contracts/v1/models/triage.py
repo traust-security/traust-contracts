@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import ClassVar
 
 from pydantic import Field, model_validator
@@ -47,6 +48,10 @@ class VoteBreakdown(ContractModel):
     not_affected: int = 0
 
 
+# traust-core's artifact ids: lowercase, hyphenated UUID v4 (the schema's impact_artifact pattern)
+ARTIFACT_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+
+
 class MetricEvidence(ContractModel):
     """One piece of evidence for a changed CVSS metric (`metric_evidence`): a `citation`, a
     bound `impact_row`, a `validation_step` or a `fuzz_reproducer`, by `kind`."""
@@ -83,6 +88,8 @@ class MetricEvidence(ContractModel):
         }  # fmt: skip
         if present != wanted or not (self.model_fields_set - {"kind"}) <= wanted:
             raise ValueError(f"{self.kind} evidence carries exactly {', '.join(sorted(wanted))}")
+        if self.impact_artifact is not None and not ARTIFACT_ID.fullmatch(self.impact_artifact):
+            raise ValueError("impact_artifact is the recorded artifact's id, a lowercase UUID v4")
         return self
 
 
@@ -98,6 +105,16 @@ class ChallengedVector(ContractModel):
 
     vector: str
     metrics: list[ChallengedMetric]
+
+    def cites_only(self, kinds: frozenset[str], producer: str) -> None:
+        """The producer's challenged-vector definition: every evidence entry of these kinds."""
+        cited = {e.kind for m in self.metrics for e in m.evidence}
+        if wrong := sorted(cited - kinds):
+            raise ValueError(f"{producer} cannot cite {', '.join(wrong)} evidence")
+
+
+TRIAGE_EVIDENCE = frozenset({"citation", "impact_row"})
+VALIDATION_EVIDENCE = frozenset({"validation_step"})
 
 
 class TriageFinding(ContractModel):
@@ -133,6 +150,12 @@ class TriageFinding(ContractModel):
     component: str | None = None
     missing_fields: list[str] = Field(default_factory=list)
     challenged_vector: ChallengedVector | None = None
+
+    @model_validator(mode="after")
+    def _triage_evidence(self) -> TriageFinding:
+        if self.challenged_vector is not None:
+            self.challenged_vector.cites_only(TRIAGE_EVIDENCE, "triage")
+        return self
 
 
 class TriageReport(ContractModel):
