@@ -51,24 +51,98 @@ def test_a_cited_environmental_vector_validates_on_a_triage_true_positive(canoni
     assert finding.to_dict()["challenged_vector"] == ENVIRONMENTAL
 
 
-@pytest.mark.parametrize(
-    "evidence",
-    [
-        {
-            "kind": "impact_row",
-            "impact_artifact": "impact/x.json",
-            "module": "m",
-            "installed_version": "1.2.3",
-        },
-        {"kind": "validation_step", "step_id": "s1"},
-        {"kind": "fuzz_reproducer", "crasher": "c1", "sha256": "a" * 64},
-        {"kind": "citation", "citation": "handler.py:112-118"},
-    ],
-)
-def test_every_evidence_kind_has_its_own_shape(evidence: dict[str, Any]) -> None:
+ARTIFACT_ID = "3f1c2b9a-7d4e-4a5b-9c8d-0e1f2a3b4c5d"  # a recorded artifact's id: UUID v4
+IMPACT_ROW = {
+    "kind": "impact_row",
+    "impact_artifact": ARTIFACT_ID,
+    "module": "m",
+    "installed_version": "1.2.3",
+}
+STEP = {"kind": "validation_step", "step_id": "s1"}
+REPRODUCER = {"kind": "fuzz_reproducer", "crasher": "c1", "sha256": "a" * 64}
+CITATION = {"kind": "citation", "citation": "handler.py:112-118"}
+
+
+@pytest.mark.parametrize("evidence", [IMPACT_ROW, CITATION])
+def test_triage_cites_a_citation_or_an_impact_row(evidence: dict[str, Any]) -> None:
     challenged = copy.deepcopy(ENVIRONMENTAL)
     challenged["metrics"][0]["evidence"] = [evidence]
     _canonical_write_validator("triage").validate(_triage(challenged_vector=challenged))
+    TriageFinding.from_dict(_triage(challenged_vector=challenged)["findings"][0])
+
+
+def _validation(evidence: dict[str, Any]) -> dict[str, Any]:
+    document = json.loads(sample("validation")[0])
+    challenged = copy.deepcopy(ENVIRONMENTAL)
+    challenged["metrics"][0]["evidence"] = [evidence]
+    document["validated_findings"][0]["challenged_vector"] = challenged
+    return document
+
+
+def _fuzz(evidence: dict[str, Any]) -> dict[str, Any]:
+    report = copy.deepcopy(REPORT)
+    crasher = report["crashers"][0]
+    challenged = copy.deepcopy(ENVIRONMENTAL)
+    challenged["metrics"][0]["evidence"] = [evidence]
+    crasher["challenged_vector"] = challenged
+    crasher["finding_id"] = "7d8f2c1e-5a4b-4c3d-9e8f-1a2b3c4d5e6f"
+    return report
+
+
+@pytest.mark.parametrize(
+    ("producer", "evidence"),
+    [
+        pytest.param("triage", STEP, id="triage cites a validation step"),
+        pytest.param("triage", REPRODUCER, id="triage cites a fuzz reproducer"),
+        pytest.param("validation", CITATION, id="validation cites source"),
+        pytest.param("validation", IMPACT_ROW, id="validation cites an impact row"),
+        pytest.param("validation", REPRODUCER, id="validation cites a fuzz reproducer"),
+        pytest.param("fuzz-report", CITATION, id="fuzzing cites source"),
+        pytest.param("fuzz-report", IMPACT_ROW, id="fuzzing cites an impact row"),
+        pytest.param("fuzz-report", STEP, id="fuzzing cites a validation step"),
+    ],
+)
+def test_each_producer_cites_only_its_own_evidence(producer: str, evidence: dict[str, Any]) -> None:
+    """Source citations are triage-only: validation and fuzzing record against no checkout."""
+    if producer == "triage":
+        challenged = copy.deepcopy(ENVIRONMENTAL)
+        challenged["metrics"][0]["evidence"] = [evidence]
+        document = _triage(challenged_vector=challenged)
+        assert not _canonical_write_validator("triage").is_valid(document)
+        with pytest.raises(ValueError, match="triage cannot cite"):
+            TriageFinding.from_dict(document["findings"][0])
+    elif producer == "validation":
+        document = _validation(evidence)
+        assert not _validator("validation").is_valid(document)
+        with pytest.raises(ValueError, match="validation cannot cite"):
+            ValidatedFinding.from_dict(document["validated_findings"][0])
+    else:
+        assert not _validator("fuzz-report").is_valid(_fuzz(evidence))
+
+
+def test_validation_and_fuzzing_cite_their_own_runs() -> None:
+    _validator("validation").validate(_validation(STEP))
+    _validator("fuzz-report").validate(_fuzz(REPRODUCER))
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        pytest.param("impact/x.json", id="a path"),
+        pytest.param(ARTIFACT_ID.upper(), id="upper case"),
+        pytest.param(ARTIFACT_ID.replace("-", ""), id="no hyphens"),
+        pytest.param("{" + ARTIFACT_ID + "}", id="braced"),
+        pytest.param("3f1c2b9a-7d4e-1a5b-9c8d-0e1f2a3b4c5d", id="not version 4"),
+        pytest.param("3f1c2b9a-7d4e-4a5b-7c8d-0e1f2a3b4c5d", id="not the RFC variant"),
+        pytest.param(" " + ARTIFACT_ID, id="padded"),
+    ],
+)
+def test_an_impact_row_names_the_recorded_artifacts_id(reference: str) -> None:
+    challenged = copy.deepcopy(ENVIRONMENTAL)
+    challenged["metrics"][0]["evidence"] = [{**IMPACT_ROW, "impact_artifact": reference}]
+    assert not _canonical_write_validator("triage").is_valid(_triage(challenged_vector=challenged))
+    with pytest.raises(ValueError, match="recorded artifact's id"):
+        ChallengedVector.from_dict(challenged)
 
 
 def _with(change: Any) -> dict[str, Any]:

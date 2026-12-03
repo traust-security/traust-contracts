@@ -599,8 +599,8 @@
           "description": "P9 chain amplification: membership in a demonstrated attack chain is severity evidence for the constituent — cite it in the severity proposal rationale."
         },
         "challenged_vector": {
-          "description": "Changed CVSS metrics this validation proposes for the finding, each citing a `validation_step` of this finding (or a `citation`). It supersedes `severity_validation`'s scores and proposal for severity: traust-core scores the vector itself and admits it only on that evidence. Absent: no challenge.",
-          "$ref": "triage.schema.json#/$defs/challenged_vector"
+          "description": "Changed CVSS metrics this validation proposes for the finding, each citing a `validation_step` of this finding in this run, never a source `citation`. It supersedes `severity_validation`'s scores and proposal for severity: traust-core scores the vector itself and admits it only on that evidence. Absent: no challenge.",
+          "$ref": "triage.schema.json#/$defs/validation_challenged_vector"
         }
       }
     },
