@@ -1189,7 +1189,7 @@
         "ticket",
         "auto_accept_tier",
         "occurred_at",
-        "cvss_vector"
+        "challenged_cvss_vector"
       ],
       "additionalProperties": false,
       "properties": {
@@ -1315,10 +1315,10 @@
           "type": "string",
           "format": "date-time"
         },
-        "cvss_vector": {
+        "challenged_cvss_vector": {
           "type": ["string", "null"],
           "pattern": "^CVSS:(3\\.0|3\\.1|4\\.0)/",
-          "description": "The challenged vector the decision holds (decision.cvss_vector): a proposal Core admitted, a person's countersign of one, or Core's re-application on a new published Base vector. Never a score; null when none."
+          "description": "The challenged vector the decision holds (decision.challenged_cvss_vector): a proposal Core admitted, a person's countersign of one, or Core's re-application on a new published Base vector. Never a score; null when none."
         }
       }
     },
@@ -1468,7 +1468,7 @@
         },
         "reason": {
           "type": "string",
-          "enum": ["different_commit", "different_version", "metric_not_in_version"]
+          "enum": ["commit_mismatch", "version_mismatch", "metric_absent"]
         }
       },
       "required": ["metric", "prior_value", "reason"],

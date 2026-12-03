@@ -73,14 +73,15 @@ class MetricEvidence(ContractModel):
         wanted = self._FIELDS.get(self.kind)
         if wanted is None:
             raise ValueError(f"unknown metric evidence kind {self.kind!r}")
-        # supplied (even as null) counts: the schema refuses another kind's field outright
-        given = (self.model_fields_set - {"kind"}) | {
+        # its own fields all non-null, and no other kind's field supplied, even as null: the
+        # schema refuses both
+        present = {
             name
             for name in ("citation", "impact_artifact", "module", "installed_version",
                          "step_id", "crasher", "sha256")
             if getattr(self, name) is not None
         }  # fmt: skip
-        if given != wanted:
+        if present != wanted or not (self.model_fields_set - {"kind"}) <= wanted:
             raise ValueError(f"{self.kind} evidence carries exactly {', '.join(sorted(wanted))}")
         return self
 
