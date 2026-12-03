@@ -1067,7 +1067,8 @@
         "rationale",
         "ticket",
         "auto_accept_tier",
-        "occurred_at"
+        "occurred_at",
+        "cvss_vector"
       ],
       "additionalProperties": false,
       "properties": {
@@ -1192,6 +1193,10 @@
         "occurred_at": {
           "type": "string",
           "format": "date-time"
+        },
+        "cvss_vector": {
+          "type": ["string", "null"],
+          "description": "The challenged vector the decision holds (decision.cvss_vector): a proposal Core admitted, a person's countersign of one, or Core's re-application on a new published Base vector. Never a score; null when none."
         }
       }
     },
