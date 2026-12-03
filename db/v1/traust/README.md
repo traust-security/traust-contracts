@@ -1,6 +1,6 @@
 # Storage v1 — the one-owner data model (`traust` namespace)
 
-SQL is the data model (XWING-2363). Each concept has one owner, database-generated
+SQL is the data model. Each concept has one owner, database-generated
 identity (UUID v4 — `gen_random_uuid()` on Postgres, `uuid()` on SQLite from
 `ext/misc/uuid.c` or a driver-registered function), and real constraints; the
 same services run solo (SQLite) and at scale (PostgreSQL). Artifact bytes live
