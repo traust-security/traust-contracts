@@ -763,8 +763,9 @@ the verdict-citations lint verifies, an `impact_row` (`impact_artifact`, `module
 `fuzz_reproducer` (`crasher` id and its reproducer `sha256`). Which kinds each producer may
 cite, and that every changed metric is listed, are intake checks in traust-core, not schema
 rules. KEV, EPSS, vote and precondition counts and threat-model matches are never evidence.
-Triage's `severity` and validation's `severity_validation` scores and proposal stay
-readable as narrative; neither changes a severity.
+Triage's `severity` and validation's `severity_validation` scores stay readable as
+narrative and never change a severity. A validation `proposal` is still queued for a person,
+who countersigns an evidenced challenge rather than typing its severity.
 
 ## PQC vendor claims
 
