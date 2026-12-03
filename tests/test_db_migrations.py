@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import sqlite3
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,7 @@ SHIPPED = [
     "0005_component_target_purl",
     "0006_finding_current_validity",
     "0007_decision_challenged_cvss_vector",
+    "0008_finding_current_cvss_score",
 ]
 # the next script after the shipped channel
 FUTURE = f"{len(SHIPPED) + 1:04d}_add_note"
@@ -268,6 +270,71 @@ def test_an_existing_decision_keeps_its_row_and_has_no_challenged_vector(tmp_pat
     ):
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
             conn.execute(statement)
+
+
+@pytest.fixture(params=["sqlite", "postgres"])
+def store(request: pytest.FixtureRequest) -> Iterator[tuple[Any, str, type[Exception]]]:
+    if request.param == "sqlite":
+        conn: Any = _sqlite()
+        error: type[Exception] = sqlite3.IntegrityError
+    else:
+        import psycopg
+
+        dsn = request.getfixturevalue("postgres_dsn")
+        conn = _postgres(dsn)
+        error = psycopg.IntegrityError
+        for module in MODULES:
+            for path in module.bootstrap_files("postgres"):
+                for statement in module.bootstrap_statements("postgres", path):
+                    conn.execute(statement)
+    try:
+        yield conn, request.param, error
+    finally:
+        conn.close()
+        if request.param == "postgres":
+            _drop_postgres(dsn)
+
+
+def test_an_existing_finding_keeps_its_row_and_is_unscored_until_stamped(
+    store: tuple[Any, str, type[Exception]], tmp_path: Path
+) -> None:
+    conn, dialect, error = store
+    shipped = {path.stem: path for path in migrations.upgrade_files(dialect)}
+    script = shipped["0008_finding_current_cvss_score"]
+    upgrades = tmp_path / dialect / "upgrades"
+    upgrades.mkdir(parents=True)
+    for name, path in shipped.items():
+        if name < script.stem:
+            (upgrades / path.name).write_bytes(path.read_bytes())
+    migrations.run_upgrades(conn, dialect, root=tmp_path)
+    if dialect == "sqlite":
+        finding, repository, mark, true = "finding", "repository", "?", 1
+    else:
+        finding, repository, mark, true = "traust.finding", "traust.repository", "%s", True
+    conn.execute(
+        f"INSERT INTO {repository} (url, public) VALUES ({mark}, {true})",
+        ("https://example.com/r1",),
+    )
+    repo = conn.execute(f"SELECT id FROM {repository}").fetchone()[0]
+    conn.execute(
+        f"INSERT INTO {finding} (repository_id, fingerprint_algo, fingerprint, title,"
+        f" current_state) VALUES ({mark}, 'sha256', 'a1', 't', 'false_positive')",
+        (repo,),
+    )
+    before = conn.execute(f"SELECT * FROM {finding}").fetchall()
+
+    (upgrades / script.name).write_bytes(script.read_bytes())
+    applied = migrations.run_upgrades(conn, dialect, root=tmp_path)
+
+    assert [u.name for u in applied] == ["0008_finding_current_cvss_score"]
+    after = conn.execute(f"SELECT * FROM {finding}").fetchall()
+    assert [row[:-1] for row in after] == before
+    assert [row[-1] for row in after] == [None]
+    for score in (0, 5.5, 10):
+        conn.execute(f"UPDATE {finding} SET current_cvss_score = {mark}", (score,))
+    for bad in (-0.1, 10.1):
+        with pytest.raises(error):
+            conn.execute(f"UPDATE {finding} SET current_cvss_score = {mark}", (bad,))
 
 
 def test_stamp_channel_brings_a_pre_channel_store_on_at_the_head() -> None:
