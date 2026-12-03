@@ -245,6 +245,17 @@ def test_an_existing_decision_keeps_its_row_and_has_no_challenged_vector(tmp_pat
     assert conn.execute(
         "SELECT prior_value FROM decision_dropped_metric WHERE metric = 'MAV'"
     ).fetchall() == [("L",)]
+    kept = conn.execute("SELECT id FROM decision_dropped_metric WHERE metric = 'MAV'").fetchone()[0]
+    with pytest.raises(sqlite3.IntegrityError):  # nor replaced by its id under another metric
+        conn.execute(
+            "INSERT OR REPLACE INTO decision_dropped_metric"
+            " (id, decision_id, metric, prior_value, reason)"
+            " VALUES (?, ?, 'MZZ', 'N', 'different_commit')",
+            (kept, reapplied),
+        )
+    assert conn.execute(
+        "SELECT metric, prior_value FROM decision_dropped_metric WHERE id = ?", (kept,)
+    ).fetchall() == [("MAV", "L")]
     with pytest.raises(sqlite3.IntegrityError, match="append-only"):  # the vector is judged
         conn.execute("UPDATE decision SET cvss_vector = 'CVSS:3.1/AV:L' WHERE statement_key = 'k1'")
     for statement in (
