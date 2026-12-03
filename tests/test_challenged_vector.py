@@ -120,6 +120,17 @@ def test_each_producer_cites_only_its_own_evidence(producer: str, evidence: dict
         assert not _validator("fuzz-report").is_valid(_fuzz(evidence))
 
 
+@pytest.mark.parametrize(
+    "name", ["triage_challenged_vector", "validation_challenged_vector", "fuzz_challenged_vector"]
+)
+def test_a_producers_vector_is_the_shared_shape_by_reference(name: str) -> None:
+    """Generators that type a schema from `$ref`, `properties` and `items` (the Go SDK's) read
+    each producer's vector as the shared `challenged_vector`; only the evidence kind narrows."""
+    definition = json.loads((SCHEMA_DIR / "triage.schema.json").read_text())["$defs"][name]
+    assert definition["$ref"] == "#/$defs/challenged_vector"
+    assert not {"allOf", "anyOf", "oneOf", "type", "required"} & set(definition)
+
+
 def test_validation_and_fuzzing_cite_their_own_runs() -> None:
     _validator("validation").validate(_validation(STEP))
     _validator("fuzz-report").validate(_fuzz(REPRODUCER))
@@ -135,6 +146,7 @@ def test_validation_and_fuzzing_cite_their_own_runs() -> None:
         pytest.param("3f1c2b9a-7d4e-1a5b-9c8d-0e1f2a3b4c5d", id="not version 4"),
         pytest.param("3f1c2b9a-7d4e-4a5b-7c8d-0e1f2a3b4c5d", id="not the RFC variant"),
         pytest.param(" " + ARTIFACT_ID, id="padded"),
+        pytest.param(ARTIFACT_ID + "\n", id="a trailing newline"),
     ],
 )
 def test_an_impact_row_names_the_recorded_artifacts_id(reference: str) -> None:
