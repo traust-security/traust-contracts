@@ -108,8 +108,13 @@
         "cvss": {"$ref": "report.schema.json#/$defs/finding/properties/cvss"},
         "location": {"$ref": "report.schema.json#/$defs/location", "description": "Where the crash surfaces (top in-repository frame), when known."},
         "finding_id": {"type": "string", "format": "uuid", "description": "An existing finding this crasher confirms. Absent: intake mints a new finding."},
-        "analysis": {"$ref": "#/$defs/crasher_analysis"}
-      }
+        "analysis": {"$ref": "#/$defs/crasher_analysis"},
+        "challenged_vector": {
+          "$ref": "triage.schema.json#/$defs/challenged_vector",
+          "description": "Changed CVSS metrics this crash proposes for the existing finding it confirms (`finding_id`), each citing a `fuzz_reproducer` (or a `citation`). traust-core scores the vector and admits it only on that evidence."
+        }
+      },
+      "dependentRequired": {"challenged_vector": ["finding_id"]}
     },
     "signature": {
       "type": "object",

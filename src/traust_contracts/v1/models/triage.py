@@ -45,6 +45,34 @@ class VoteBreakdown(ContractModel):
     not_affected: int = 0
 
 
+class MetricEvidence(ContractModel):
+    """One piece of evidence for a changed CVSS metric (`metric_evidence`): a `citation`, a
+    bound `impact_row`, a `validation_step` or a `fuzz_reproducer`, by `kind`."""
+
+    kind: str
+    citation: str | None = None
+    impact_artifact: str | None = None
+    module: str | None = None
+    installed_version: str | None = None
+    step_id: str | None = None
+    crasher: str | None = None
+    sha256: str | None = None
+
+
+class ChallengedMetric(ContractModel):
+    metric: str
+    value: str
+    rationale: str
+    evidence: list[MetricEvidence]
+
+
+class ChallengedVector(ContractModel):
+    """A proposed CVSS vector and the evidence for each metric it changes; never a score."""
+
+    vector: str
+    metrics: list[ChallengedMetric]
+
+
 class TriageFinding(ContractModel):
     explicit_null_fields = frozenset({"kind"})
 
@@ -77,6 +105,7 @@ class TriageFinding(ContractModel):
     owner_hint: str | None = None
     component: str | None = None
     missing_fields: list[str] = Field(default_factory=list)
+    challenged_vector: ChallengedVector | None = None
 
 
 class TriageReport(ContractModel):
