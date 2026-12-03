@@ -758,6 +758,127 @@
               "cvss": {
                 "type": "object",
                 "properties": {
+                  "challenge": {
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "const": "applied"
+                      }
+                    },
+                    "required": [
+                      "status"
+                    ]
+                  }
+                },
+                "required": [
+                  "challenge"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "cvss": {
+                "properties": {
+                  "basis": {
+                    "enum": [
+                      "environmental",
+                      "corrected_base"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "description": "An applied challenge is the effective severity's basis: it is never shown applied beside another basis."
+        },
+        {
+          "if": {
+            "properties": {
+              "cvss": {
+                "type": "object",
+                "properties": {
+                  "challenge": {
+                    "type": "object",
+                    "properties": {
+                      "basis": {
+                        "const": "environmental"
+                      }
+                    },
+                    "required": [
+                      "basis"
+                    ]
+                  }
+                },
+                "required": [
+                  "challenge"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "finding": {
+                "properties": {
+                  "advisory_id": {
+                    "type": "string"
+                  }
+                }
+              },
+              "cvss": {
+                "properties": {
+                  "selected": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          },
+          "description": "An environmental challenge is over an advisory's published Base vector: the finding names its advisory and the selected statement stays visible."
+        },
+        {
+          "if": {
+            "properties": {
+              "cvss": {
+                "type": "object",
+                "properties": {
+                  "challenge": {
+                    "type": "object",
+                    "properties": {
+                      "basis": {
+                        "const": "corrected_base"
+                      }
+                    },
+                    "required": [
+                      "basis"
+                    ]
+                  }
+                },
+                "required": [
+                  "challenge"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "finding": {
+                "properties": {
+                  "advisory_id": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          },
+          "description": "A corrected Base vector is only ever a finding with no advisory's own."
+        },
+        {
+          "if": {
+            "properties": {
+              "cvss": {
+                "type": "object",
+                "properties": {
                   "basis": {
                     "const": "computed"
                   }
@@ -1196,6 +1317,7 @@
         },
         "cvss_vector": {
           "type": ["string", "null"],
+          "pattern": "^CVSS:(3\\.0|3\\.1|4\\.0)/",
           "description": "The challenged vector the decision holds (decision.cvss_vector): a proposal Core admitted, a person's countersign of one, or Core's re-application on a new published Base vector. Never a score; null when none."
         }
       }
@@ -1298,7 +1420,9 @@
           "description": "The admitted vector; after a re-application, the cited environmental metrics on the current published Base vector."
         },
         "score": {
-          "$ref": "https://example.com/traust-contracts/views_schema/v1/findings-rollup.schema.json#/$defs/top_finding/properties/cvss_score"
+          "$ref": "https://example.com/traust-contracts/views_schema/v1/findings-rollup.schema.json#/$defs/top_finding/properties/cvss_score",
+          "type": "string",
+          "description": "Never null: Core admits only a vector its calculator scores."
         },
         "severity": {
           "type": "string",
