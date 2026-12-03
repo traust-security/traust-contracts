@@ -8,6 +8,7 @@ from pydantic import Field
 
 from traust_contracts.v1.enums import EvidenceGrade
 from traust_contracts.v1.models._base import ContractModel
+from traust_contracts.v1.models.triage import ChallengedVector
 
 
 class TargetFingerprint(ContractModel):
@@ -90,6 +91,7 @@ class ValidatedFinding(ContractModel):
     soundness_flag: str | None = None
     evidence_grade: EvidenceGrade | str | None = None
     grade_rationale: str | None = None
+    challenged_vector: ChallengedVector | None = None
 
 
 class AttackChain(ContractModel):
