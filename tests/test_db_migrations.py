@@ -30,7 +30,10 @@ SHIPPED = [
     "0004_run_order_lease_generation",
     "0005_component_target_purl",
     "0006_finding_current_validity",
+    "0007_decision_cvss_vector",
 ]
+# the next script after the shipped channel
+FUTURE = f"{len(SHIPPED) + 1:04d}_add_note"
 NOTE = "-- a future additive upgrade\nALTER TABLE {table} ADD COLUMN note TEXT;\n"
 
 
@@ -175,6 +178,75 @@ def test_an_existing_finding_keeps_its_row_and_has_no_current_validity_until_sta
     assert conn.execute("SELECT updated_at FROM finding").fetchone() == updated  # a stamp
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("UPDATE finding SET current_validity = 'refuted'")
+
+
+DROP_REASON = json.loads(
+    (Path(__file__).parents[1] / "enums/v1/cvss-metric-drop-reason.json").read_text()
+)
+
+
+def test_an_existing_decision_keeps_its_row_and_has_no_challenged_vector(tmp_path: Path) -> None:
+    """0007 on a store that already holds decisions: the rows survive unchanged with no
+    challenged vector, the column keeps only a CVSS version prefix (never a score), and a
+    re-application's dropped metrics are append-only rows on their decision."""
+    conn = _sqlite()
+    shipped = {path.stem: path for path in migrations.upgrade_files("sqlite")}
+    script = shipped["0007_decision_cvss_vector"]
+    upgrades = tmp_path / "sqlite" / "upgrades"
+    upgrades.mkdir(parents=True)
+    for name, path in shipped.items():
+        if name < script.stem:
+            (upgrades / path.name).write_bytes(path.read_bytes())
+    migrations.run_upgrades(conn, "sqlite", root=tmp_path)
+    conn.execute("INSERT INTO repository (url, public) VALUES (?, 1)", ("https://example.com/r1",))
+    repo = conn.execute("SELECT id FROM repository").fetchone()[0]
+    conn.execute(
+        "INSERT INTO finding (repository_id, fingerprint_algo, fingerprint, title)"
+        " VALUES (?, 'sha256', 'a1', 't')",
+        (repo,),
+    )
+    finding = conn.execute("SELECT id FROM finding").fetchone()[0]
+    insert = (
+        "INSERT INTO decision (finding_id, statement_key, actor, validity, occurred_at{})"
+        " VALUES (?, ?, 'machine:test', 'confirmed', '2026-12-02T00:00:00Z'{})"
+    )
+    conn.execute(insert.format("", ""), (finding, "k0"))
+    before = conn.execute("SELECT * FROM decision").fetchall()
+
+    (upgrades / script.name).write_bytes(script.read_bytes())
+    applied = migrations.run_upgrades(conn, "sqlite", root=tmp_path)
+
+    assert [u.name for u in applied] == ["0007_decision_cvss_vector"]
+    after = conn.execute("SELECT * FROM decision").fetchall()
+    assert [row[:-1] for row in after] == before
+    assert [row[-1] for row in after] == [None]
+    with_vector = insert.format(", cvss_vector", ", ?")
+    for key, vector in enumerate(
+        ("CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N")
+    ):
+        conn.execute(with_vector, (finding, f"k{key + 1}", vector))
+    for bad in ("7.5", "AV:N/AC:L", "CVSS:3.1", ""):
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(with_vector, (finding, f"bad-{bad}", bad))
+    reapplied = conn.execute("SELECT id FROM decision WHERE statement_key = 'k1'").fetchone()[0]
+    for metric, reason in zip(("MAV", "MPR", "CR"), DROP_REASON["values"], strict=True):
+        conn.execute(
+            "INSERT INTO decision_dropped_metric (decision_id, metric, prior_value, reason)"
+            " VALUES (?, ?, 'L', ?)",
+            (reapplied, metric, reason),
+        )
+    with pytest.raises(sqlite3.IntegrityError):  # one drop per metric per decision
+        conn.execute(
+            "INSERT INTO decision_dropped_metric (decision_id, metric, prior_value, reason)"
+            " VALUES (?, 'MAV', 'N', 'different_commit')",
+            (reapplied,),
+        )
+    for statement in (
+        "UPDATE decision_dropped_metric SET prior_value = 'N'",
+        "DELETE FROM decision_dropped_metric",
+    ):
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            conn.execute(statement)
 
 
 def test_stamp_channel_brings_a_pre_channel_store_on_at_the_head() -> None:
@@ -644,7 +716,7 @@ def test_postgres_stamps_applies_and_preserves(postgres_dsn: str, tmp_path: Path
             (path.stem, _sha256(path)) for path in migrations.upgrade_files("postgres")
         ]
 
-        channel = _write_channel(tmp_path, "0007_add_note.sql", NOTE)
+        channel = _write_channel(tmp_path, f"{FUTURE}.sql", NOTE)
         for dialect in ("postgres", "sqlite"):  # the fixture channel carries the shipped scripts
             for path in migrations.upgrade_files(dialect):
                 target = channel / dialect / "upgrades" / path.name
@@ -654,14 +726,14 @@ def test_postgres_stamps_applies_and_preserves(postgres_dsn: str, tmp_path: Path
         before = conn.execute("SELECT * FROM traust.repository").fetchall()
 
         applied = migrations.run_upgrades(conn, "postgres", root=channel)
-        assert [u.name for u in applied] == ["0007_add_note"]
+        assert [u.name for u in applied] == [FUTURE]
 
         after = conn.execute("SELECT * FROM traust.repository").fetchall()
         assert [row[:-1] for row in after] == before
         assert all(row[-1] is None for row in after)
-        script = channel / "postgres" / "upgrades" / "0007_add_note.sql"
+        script = channel / "postgres" / "upgrades" / f"{FUTURE}.sql"
         stamps = conn.execute("SELECT name, sha256 FROM traust.db_upgrade").fetchall()
-        assert ("0007_add_note", _sha256(script)) in stamps
+        assert (FUTURE, _sha256(script)) in stamps
         assert migrations.run_upgrades(conn, "postgres", root=channel) == []
         assert migrations.run_upgrades(conn, "postgres", root=channel) == []
     finally:
