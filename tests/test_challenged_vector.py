@@ -175,6 +175,7 @@ def test_a_v4_supplemental_value_validates() -> None:
         {"kind": "citation"},
         {"kind": "citation", "citation": "a.go:1", "step_id": "s1"},
         {"kind": "citation", "citation": "a.go:1", "step_id": None},
+        {"kind": "citation", "citation": None},
         {"kind": "impact_row", "module": "m"},
         {"kind": "kev"},
     ],
