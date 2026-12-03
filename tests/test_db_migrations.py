@@ -30,7 +30,7 @@ SHIPPED = [
     "0004_run_order_lease_generation",
     "0005_component_target_purl",
     "0006_finding_current_validity",
-    "0007_decision_cvss_vector",
+    "0007_decision_challenged_cvss_vector",
 ]
 # the next script after the shipped channel
 FUTURE = f"{len(SHIPPED) + 1:04d}_add_note"
@@ -180,18 +180,17 @@ def test_an_existing_finding_keeps_its_row_and_has_no_current_validity_until_sta
         conn.execute("UPDATE finding SET current_validity = 'refuted'")
 
 
-DROP_REASON = json.loads(
-    (Path(__file__).parents[1] / "enums/v1/cvss-metric-drop-reason.json").read_text()
-)
+DIVERGENCE = json.loads((Path(__file__).parents[1] / "enums/v1/divergence-reason.json").read_text())
 
 
 def test_an_existing_decision_keeps_its_row_and_has_no_challenged_vector(tmp_path: Path) -> None:
     """0007 on a store that already holds decisions: the rows survive unchanged with no
-    challenged vector, the column keeps only a CVSS version prefix (never a score), and a
-    re-application's dropped metrics are append-only rows on their decision."""
+    challenged vector, the column keeps only a CVSS version prefix (never a score) and is
+    append-only, and a re-application's divergence rows carry only the metric and the reason
+    (its prior value is read from the admitting decision's vector)."""
     conn = _sqlite()
     shipped = {path.stem: path for path in migrations.upgrade_files("sqlite")}
-    script = shipped["0007_decision_cvss_vector"]
+    script = shipped["0007_decision_challenged_cvss_vector"]
     upgrades = tmp_path / "sqlite" / "upgrades"
     upgrades.mkdir(parents=True)
     for name, path in shipped.items():
@@ -216,11 +215,13 @@ def test_an_existing_decision_keeps_its_row_and_has_no_challenged_vector(tmp_pat
     (upgrades / script.name).write_bytes(script.read_bytes())
     applied = migrations.run_upgrades(conn, "sqlite", root=tmp_path)
 
-    assert [u.name for u in applied] == ["0007_decision_cvss_vector"]
+    assert [u.name for u in applied] == ["0007_decision_challenged_cvss_vector"]
     after = conn.execute("SELECT * FROM decision").fetchall()
     assert [row[:-1] for row in after] == before
     assert [row[-1] for row in after] == [None]
-    with_vector = insert.format(", cvss_vector", ", ?")
+    columns = [row[1] for row in conn.execute("PRAGMA table_info(decision)")]
+    assert "challenged_cvss_vector" in columns and "cvss_vector" not in columns
+    with_vector = insert.format(", challenged_cvss_vector", ", ?")
     for key, vector in enumerate(
         ("CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N")
     ):
@@ -229,38 +230,41 @@ def test_an_existing_decision_keeps_its_row_and_has_no_challenged_vector(tmp_pat
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute(with_vector, (finding, f"bad-{bad}", bad))
     reapplied = conn.execute("SELECT id FROM decision WHERE statement_key = 'k1'").fetchone()[0]
-    for metric, reason in zip(("MAV", "MPR", "CR"), DROP_REASON["values"], strict=True):
+    for metric, reason in zip(("MAV", "MPR", "CR"), DIVERGENCE["values"], strict=True):
         conn.execute(
-            "INSERT INTO decision_dropped_metric (decision_id, metric, prior_value, reason)"
-            " VALUES (?, ?, 'L', ?)",
+            "INSERT INTO decision_divergence (decision_id, metric, reason) VALUES (?, ?, ?)",
             (reapplied, metric, reason),
         )
-    for verb in ("INSERT", "INSERT OR REPLACE"):  # one drop per metric, never replaced
+    divergence = [row[1] for row in conn.execute("PRAGMA table_info(decision_divergence)")]
+    assert divergence == ["id", "decision_id", "metric", "reason", "created_at"]  # no copy
+    for verb in ("INSERT", "INSERT OR REPLACE"):  # one row per metric, never replaced
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute(
-                f"{verb} INTO decision_dropped_metric (decision_id, metric, prior_value, reason)"
-                " VALUES (?, 'MAV', 'N', 'different_commit')",
+                f"{verb} INTO decision_divergence (decision_id, metric, reason)"
+                " VALUES (?, 'MAV', 'version_mismatch')",
                 (reapplied,),
             )
     assert conn.execute(
-        "SELECT prior_value FROM decision_dropped_metric WHERE metric = 'MAV'"
-    ).fetchall() == [("L",)]
-    kept = conn.execute("SELECT id FROM decision_dropped_metric WHERE metric = 'MAV'").fetchone()[0]
+        "SELECT reason FROM decision_divergence WHERE metric = 'MAV'"
+    ).fetchall() == [("commit_mismatch",)]
+    kept = conn.execute("SELECT id FROM decision_divergence WHERE metric = 'MAV'").fetchone()[0]
     with pytest.raises(sqlite3.IntegrityError):  # nor replaced by its id under another metric
         conn.execute(
-            "INSERT OR REPLACE INTO decision_dropped_metric"
-            " (id, decision_id, metric, prior_value, reason)"
-            " VALUES (?, ?, 'MZZ', 'N', 'different_commit')",
+            "INSERT OR REPLACE INTO decision_divergence (id, decision_id, metric, reason)"
+            " VALUES (?, ?, 'MZZ', 'metric_absent')",
             (kept, reapplied),
         )
     assert conn.execute(
-        "SELECT metric, prior_value FROM decision_dropped_metric WHERE id = ?", (kept,)
-    ).fetchall() == [("MAV", "L")]
+        "SELECT metric, reason FROM decision_divergence WHERE id = ?", (kept,)
+    ).fetchall() == [("MAV", "commit_mismatch")]
     with pytest.raises(sqlite3.IntegrityError, match="append-only"):  # the vector is judged
-        conn.execute("UPDATE decision SET cvss_vector = 'CVSS:3.1/AV:L' WHERE statement_key = 'k1'")
+        conn.execute(
+            "UPDATE decision SET challenged_cvss_vector = 'CVSS:3.1/AV:L'"
+            " WHERE statement_key = 'k1'"
+        )
     for statement in (
-        "UPDATE decision_dropped_metric SET prior_value = 'N'",
-        "DELETE FROM decision_dropped_metric",
+        "UPDATE decision_divergence SET reason = 'metric_absent'",
+        "DELETE FROM decision_divergence",
     ):
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
             conn.execute(statement)
