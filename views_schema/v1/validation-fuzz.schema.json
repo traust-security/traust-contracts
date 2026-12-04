@@ -29,7 +29,7 @@
       }
     },
     "crashers": {
-      "description": "Every crasher of those runs, highest CVSS first (unscored after scored), then proposed severity, repository URL and crasher id.",
+      "description": "Every crasher of those runs, highest CVSS first (unscored after scored), then proposed severity (none proposed after any), repository URL and crasher id.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/crasher"
@@ -218,8 +218,15 @@
           "$ref": "https://example.com/traust-contracts/artifacts_schema/v1/fuzz-report.schema.json#/$defs/crash_class"
         },
         "severity": {
-          "$ref": "https://example.com/traust-contracts/artifacts_schema/v1/report.schema.json#/$defs/severity_level",
-          "description": "The producer's proposed severity; triage owns the severity."
+          "oneOf": [
+            {
+              "$ref": "https://example.com/traust-contracts/artifacts_schema/v1/report.schema.json#/$defs/severity_level"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The producer's proposed severity; triage owns the severity. null: the crash proposed none, as a crasher carrying a challenged vector may (fuzz-report `severity_proposal`); traust-core scores that vector, never a severity the view invents."
         },
         "cvss": {
           "oneOf": [

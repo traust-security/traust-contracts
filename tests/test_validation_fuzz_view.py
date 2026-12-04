@@ -154,6 +154,8 @@ def test_out_of_contract_values_are_rejected(
     [
         ("target", "execs", None),
         ("crasher", "cvss", None),
+        # a crash carrying a challenged vector may propose no severity (fuzz-report)
+        ("crasher", "severity", None),
         ("crasher", "cwes", []),
         ("crasher", "confirms_finding_id", UUID),
         ("gap", "harness", "FuzzParse"),
