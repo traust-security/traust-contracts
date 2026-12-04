@@ -3,6 +3,10 @@
 -- value, never computes them.
 --
 -- Mutable table: current status is derived (decision view), never stored.
+-- current_cvss_score is the one stored exception: the score the finding
+-- counts at, stamped by core's write-time fold (applied challenged vector's,
+-- else the selected authority's published score, else the report's); NULL is
+-- unscored. It drives the effective severity, the SLA and the risk weight.
 -- kind classifies (vulnerability | weakness) and advisory_match classifies
 -- (confirmed | probable, contracts to add) - both checked at intake. advisory_id is set exactly when advisory_match is.
 CREATE TABLE IF NOT EXISTS finding (
@@ -14,6 +18,9 @@ CREATE TABLE IF NOT EXISTS finding (
     fingerprint TEXT NOT NULL CHECK (fingerprint <> ''),
     kind TEXT CHECK (kind <> ''),
     title TEXT NOT NULL CHECK (title <> ''),
+    current_cvss_score NUMERIC CHECK (
+        current_cvss_score IS NULL OR current_cvss_score BETWEEN 0 AND 10
+    ),
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     PRIMARY KEY (id),

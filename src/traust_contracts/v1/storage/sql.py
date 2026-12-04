@@ -27,6 +27,7 @@ __all__ = [
     "bootstrap_files",
     "bootstrap_statements",
     "default_named_at_upgrade",
+    "finding_current_cvss_score_upgrade",
     "manifest_sbom_binding_upgrade",
     "repository_disposition_upgrade",
 ]
@@ -126,6 +127,17 @@ def default_named_at_upgrade(dialect: Dialect) -> list[str]:
     is named again.
     """
     return _additive_upgrade(dialect, "default_named_at")
+
+
+def finding_current_cvss_score_upgrade(dialect: Dialect) -> list[str]:
+    """Load the explicit additive upgrade for a database missing the CVSS column.
+
+    Callers must inspect finding first and apply these statements only when
+    current_cvss_score is absent (backport of contracts#207). Existing rows
+    keep current_cvss_score NULL - unscored - until core's data channel
+    stamps it; the upgrade itself backfills nothing.
+    """
+    return _additive_upgrade(dialect, "finding_current_cvss_score")
 
 
 def repository_disposition_upgrade(dialect: Dialect) -> list[str]:
