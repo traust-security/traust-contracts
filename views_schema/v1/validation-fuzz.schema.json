@@ -253,7 +253,29 @@
           "format": "uuid",
           "description": "The recorded finding the crasher confirms; null when intake mints a new one."
         }
-      }
+      },
+      "allOf": [
+        {
+          "$comment": "No proposed severity only on a crash that confirms a finding: a fuzz-report crasher omits severity_proposal only beside a challenged vector, which needs its finding_id.",
+          "if": {
+            "properties": {
+              "severity": {
+                "type": "null"
+              }
+            },
+            "required": [
+              "severity"
+            ]
+          },
+          "then": {
+            "properties": {
+              "confirms_finding_id": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      ]
     },
     "gap": {
       "description": "A surface a target's latest run left unfuzzed, and why.",
