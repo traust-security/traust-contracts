@@ -86,7 +86,7 @@
     },
     "crasher": {
       "type": "object",
-      "required": ["id", "harness", "title", "signature", "reproducer", "sanitizer", "cwes", "severity_proposal"],
+      "required": ["id", "harness", "title", "signature", "reproducer", "sanitizer", "cwes"],
       "additionalProperties": false,
       "properties": {
         "id": {"$ref": "#/$defs/name", "description": "Unique within the document; the finding's source id at intake."},
@@ -104,12 +104,19 @@
           "items": {"type": "string", "pattern": "^CWE-\\d{1,5}$"},
           "description": "Empty when not yet classified."
         },
-        "severity_proposal": {"$ref": "report.schema.json#/$defs/severity_level", "description": "The producer's proposal; triage owns the severity."},
+        "severity_proposal": {"$ref": "report.schema.json#/$defs/severity_level", "description": "The producer's proposal; triage owns the severity. Required, except on a crasher carrying a `challenged_vector`: there it may be absent, so the crash states no severity beside the vector traust-core scores."},
         "cvss": {"$ref": "report.schema.json#/$defs/finding/properties/cvss"},
         "location": {"$ref": "report.schema.json#/$defs/location", "description": "Where the crash surfaces (top in-repository frame), when known."},
         "finding_id": {"type": "string", "format": "uuid", "description": "An existing finding this crasher confirms. Absent: intake mints a new finding."},
-        "analysis": {"$ref": "#/$defs/crasher_analysis"}
-      }
+        "analysis": {"$ref": "#/$defs/crasher_analysis"},
+        "challenged_vector": {
+          "$ref": "triage.schema.json#/$defs/fuzz_challenged_vector",
+          "description": "Changed CVSS metrics this crash proposes for the existing finding it confirms (`finding_id`), each citing this crasher's `fuzz_reproducer`, never a source `citation`. traust-core scores the vector and admits it only on that evidence."
+        }
+      },
+      "dependentRequired": {"challenged_vector": ["finding_id"]},
+      "if": {"not": {"required": ["challenged_vector"]}},
+      "then": {"required": ["severity_proposal"]}
     },
     "signature": {
       "type": "object",

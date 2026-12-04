@@ -166,3 +166,40 @@ def test_requires_evidence_fields(
     del node[path[-1]]
     with pytest.raises(ValidationError):
         validator.validate(document)
+
+
+CHALLENGED = {
+    "vector": "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:N/I:N/A:L",
+    "metrics": [
+        {
+            "metric": "A",
+            "value": "L",
+            "rationale": "the reproducer's panic is recovered by the caller's handler",
+            "evidence": [
+                {"kind": "fuzz_reproducer", "crasher": "FuzzParseRange-002", "sha256": "b" * 64}
+            ],
+        }
+    ],
+}
+
+
+def test_a_crasher_with_a_challenged_vector_may_state_no_severity(
+    validator: Draft202012Validator,
+) -> None:
+    """Beside a challenged vector, which traust-core scores, the crash need state no severity."""
+    document = deepcopy(REPORT)
+    crasher = document["crashers"][1]
+    crasher["challenged_vector"] = deepcopy(CHALLENGED)
+    del crasher["severity_proposal"]
+    validator.validate(document)
+    crasher["severity_proposal"] = "low"  # optional there, not forbidden
+    validator.validate(document)
+
+
+def test_a_crasher_without_a_challenged_vector_still_states_its_severity(
+    validator: Draft202012Validator,
+) -> None:
+    document = deepcopy(REPORT)
+    del document["crashers"][1]["severity_proposal"]
+    with pytest.raises(ValidationError, match="severity_proposal"):
+        validator.validate(document)

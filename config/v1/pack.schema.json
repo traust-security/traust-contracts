@@ -131,6 +131,7 @@
                   "execution",
                   "locations",
                   "overrides",
+                  "impact",
                   "model-registry"
                 ]
               },
