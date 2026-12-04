@@ -167,6 +167,19 @@ def test_nulls_and_values_core_serves_are_accepted(
     validator.validate(document)
 
 
+def test_a_crash_proposing_no_severity_confirms_a_finding(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    """A fuzz-report crasher omits its severity proposal only beside a challenged vector, which
+    needs the finding it confirms: so a row with no severity always names that finding."""
+    crasher = _object(document, "crasher")
+    crasher["severity"], crasher["confirms_finding_id"] = None, UUID
+    validator.validate(document)
+    crasher["confirms_finding_id"] = None
+    with pytest.raises(ValidationError):
+        validator.validate(document)
+
+
 def test_unmeasured_coverage_has_neither_count(
     validator: Draft202012Validator, document: dict[str, Any]
 ) -> None:

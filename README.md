@@ -773,7 +773,9 @@ verify one in. That every changed metric is listed is an intake check in traust-
 schema rule. KEV, EPSS, vote and precondition counts and threat-model matches are never evidence.
 Triage's `severity` and validation's `severity_validation` scores stay readable as
 narrative and never change a severity. A validation `proposal` is still queued for a person,
-who countersigns an evidenced challenge rather than typing its severity.
+who countersigns an evidenced challenge rather than typing its severity. A fuzz crasher's
+`severity_proposal` is required, except beside a `challenged_vector`: there it may be absent, so
+the crash need state no severity beside the vector traust-core scores.
 
 traust-core records an admitted vector on `decision.challenged_cvss_vector`, and what a
 re-application on a new published Base vector no longer carries in `decision_divergence`
