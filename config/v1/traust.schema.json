@@ -126,6 +126,18 @@
       },
       "description": "Choose either local path or S3. Absent: local bytes under <home>/artifacts."
     },
+    "retention": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "artifacts": {
+          "type": "object",
+          "description": "How long each artifact kind's bytes are kept, keyed by the kind's contracts schema id (the artifact table's `kind`: repo-liveness, insight-builds, ...). A kind not named is kept forever, which is what a config without this section does. Only the bytes are pruned: artifact rows are append-only, so a pruned document keeps its row (id, digest, uri) and its content answers 404. Name the operational snapshots a cadence republishes; the reports and manifests are the audit record and are not.",
+          "propertyNames": {"$ref": "#/$defs/artifact_kind"},
+          "additionalProperties": {"$ref": "#/$defs/duration"}
+        }
+      }
+    },
     "process": {
       "type": "object",
       "additionalProperties": false,
@@ -734,6 +746,18 @@
           }
         }
       }
+    }
+  },
+  "$defs": {
+    "duration": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*[mhd]$",
+      "description": "Minutes, hours or days: 30m, 24h, 7d — the pack's asset vocabulary."
+    },
+    "artifact_kind": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9.-]*$",
+      "description": "An artifact schema id. traust-core refuses a kind its artifact types do not name, so a typo fails at startup rather than silently keeping the kind forever."
     }
   }
 }

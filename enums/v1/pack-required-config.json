@@ -6,6 +6,7 @@
     "home",
     "database",
     "artifacts",
+    "retention",
     "process",
     "http",
     "logging",
