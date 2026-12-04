@@ -1,0 +1,21 @@
+{
+  "name": "divergence_reason",
+  "source_schema": "",
+  "schema_enforced": false,
+  "description": "Operational vocabulary for traust.decision_divergence.reason: why a re-applied challenged vector no longer carries a metric of the decision that admitted it (D18). Core enforces new writes.",
+  "values": [
+    "commit_mismatch",
+    "version_mismatch",
+    "metric_absent"
+  ],
+  "definitions": {
+    "commit_mismatch": "The metric's evidence is bound to a commit other than the one the finding is now reported at.",
+    "version_mismatch": "The metric's evidence is bound to a dependency version other than the finding's current installed version.",
+    "metric_absent": "The current published Base vector's standard has no such metric."
+  },
+  "standard": {
+    "none": "Project-defined vocabulary for challenged-vector re-application."
+  },
+  "note": "Live DDL consumer: traust.decision_divergence.reason. This is not a JSON Schema enum site.",
+  "used_in_schemas": []
+}
