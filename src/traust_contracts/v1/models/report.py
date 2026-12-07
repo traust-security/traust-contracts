@@ -252,6 +252,8 @@ class NotAffectedEntry(ContractModel):
     @model_validator(mode="after")
     def _eliminated_by_evidence(self) -> NotAffectedEntry:
         dep = self.dependency
+        if dep.gap is not None:
+            raise ValueError("an undetermined match (dependency.gap) is filed, never not_affected")
         classification = None if dep.classification is None else str(dep.classification)
         by_impact = bool(dep.impact_artifact and dep.impact_artifact.strip()) and (
             classification in _ELIMINATING

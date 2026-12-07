@@ -39,6 +39,7 @@ class ScanFinding(ContractModel):
     exploit_scenario: str | None = None
     confidence_reason: str | None = None
     cvss: CVSS | None = None
+    advisory_backed: bool | None = Field(default=None, strict=True)
     dependency: DependencyProvenance | None = None
 
 
