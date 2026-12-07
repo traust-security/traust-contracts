@@ -219,6 +219,7 @@ def test_fully_authored_adapter_records_remain_valid(
         "fingerprint_algo": "v3",
         "effective_severity": "low",
         "passes": [1, 2],
+        "advisory_backed": True,
         "dependency": {
             "advisory": "CVE-2026-1234",
             "module": "example-module",

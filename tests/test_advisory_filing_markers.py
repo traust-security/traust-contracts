@@ -85,6 +85,8 @@ def test_a_gap_stands_beside_an_eliminating_row(
         {"classification": "likely_affected"},
         {"classification": None},
         {"impact_artifact": None},
+        {"impact_artifact": ""},
+        {"impact_artifact": "   "},
         {"gap": "coverage_unknown"},
     ],
 )
@@ -119,7 +121,12 @@ def test_the_scan_model_keeps_both_markers() -> None:
 
 @pytest.mark.parametrize(
     "change",
-    [{"classification": "affected"}, {"impact_artifact": None}, {"gap": "coverage_unknown"}],
+    [
+        {"classification": "affected"},
+        {"impact_artifact": None},
+        {"impact_artifact": "   "},
+        {"gap": "coverage_unknown"},
+    ],
 )
 def test_the_model_refuses_a_gap_without_an_eliminating_row(change: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
@@ -136,3 +143,10 @@ def test_the_model_refuses_an_undetermined_not_affected_entry() -> None:
 def test_findings_without_the_markers_stay_valid() -> None:
     assert _errors(_report(), "report.schema.json") == []
     assert _errors(_scan(), "vuln-findings.schema.json") == []
+
+
+def test_the_scan_model_keeps_an_explicit_null_marker_for_the_schema_to_refuse() -> None:
+    document = _scan(advisory_backed=None)
+    out = ScanResult.from_dict(document).to_dict()
+    assert out["findings"][0]["advisory_backed"] is None
+    assert _errors(out, "vuln-findings.schema.json"), "a null marker validated"

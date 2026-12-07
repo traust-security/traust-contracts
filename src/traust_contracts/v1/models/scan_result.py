@@ -25,6 +25,8 @@ class ScanMetadata(ContractModel):
 class ScanFinding(ContractModel):
     """A vuln-scan finding (unverified candidate)."""
 
+    explicit_null_fields = frozenset({"advisory_backed"})
+
     id: str
     file: str
     line: int | None

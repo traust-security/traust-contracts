@@ -112,7 +112,7 @@ class DependencyProvenance(ContractModel):
     @model_validator(mode="after")
     def _gap_beside_an_eliminating_row(self) -> DependencyProvenance:
         if self.gap is not None and (
-            str(self.classification) not in _ELIMINATING or not self.impact_artifact
+            str(self.classification) not in _ELIMINATING or not (self.impact_artifact or "").strip()
         ):
             raise ValueError(
                 "gap marks a filed match whose impact row (impact_artifact) says "

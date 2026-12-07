@@ -1077,6 +1077,10 @@
                 "impact_artifact"
               ],
               "properties": {
+                "impact_artifact": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
                 "classification": {
                   "anyOf": [
                     {
