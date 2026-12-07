@@ -427,8 +427,11 @@ def test_a_statement_carries_nothing_unknown(
         validator.validate(document)
 
 
-# A fictional vendor's CSAF/VEX scores, each for the products its product tree names: a
-# relationship product (its component's purl, its platform's cpe) and a platform leaf (cpe only).
+# A fictional vendor's CSAF/VEX scores, each for the products its product tree names, keyed by
+# CSAF product id: a relationship product (its component's purl, its platform's cpe) and a
+# platform leaf (cpe only).
+WIDGET = "example-platform-2:example-widget-0:1.4.2-1.noarch"
+SUITE = "example-suite-3"
 SCOPED = {
     **NIST,
     "source": "red-hat",
@@ -437,18 +440,13 @@ SCOPED = {
     "band": "medium",
     "scored_by": "example-vendor",
     "document": "csaf:CVE-2026-0001",
-    "products": [
-        {
-            "product_id": "example-platform-2:example-widget-0:1.4.2-1.noarch",
+    "products": {
+        WIDGET: {
             "purl": "pkg:rpm/example/example-widget@1.4.2-1?arch=noarch",
             "cpe": "cpe:/a:example:platform:2",
         },
-        {
-            "product_id": "example-suite-3",
-            "purl": None,
-            "cpe": "cpe:2.3:a:example:suite:3:*:*:*:*:*:*:*",
-        },
-    ],
+        SUITE: {"purl": None, "cpe": "cpe:2.3:a:example:suite:3:*:*:*:*:*:*:*"},
+    },
 }
 
 
@@ -469,10 +467,21 @@ def test_a_vendor_statement_names_the_products_it_scores(
     validator.validate(_scoped(document))
 
 
-def test_a_scoped_product_may_name_no_identifier(
-    validator: Draft202012Validator, document: dict[str, Any]
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("cpe", None),  # a product its tree gives no identifier
+        ("cpe", "cPe:/a:example:platform:2"),  # CSAF's 2.2 URI binding is case-insensitive
+        ("cpe", "cpe:/a:example:platform"),
+        ("purl", "pkg:npm/%40example/widget@1.0.0"),
+        ("purl", "pkg:oci/example-widget?repository_url=registry.example.com/example/widget"),
+        ("purl", "pkg:maven/org.example/widget"),  # a vendor may name no version
+    ],
+)
+def test_a_scoped_product_accepts_what_csaf_allows(
+    validator: Draft202012Validator, document: dict[str, Any], field: str, value: Any
 ) -> None:
-    _object(_scoped(document), "cvss")["selected"]["products"][1]["cpe"] = None
+    _object(_scoped(document), "cvss")["selected"]["products"][SUITE][field] = value
     validator.validate(document)
 
 
@@ -480,16 +489,24 @@ def test_a_scoped_product_may_name_no_identifier(
 @pytest.mark.parametrize(
     "change",
     [
-        pytest.param(lambda s: s.update(products=[]), id="an empty scope"),
-        pytest.param(lambda s: s.update(products="example-suite-3"), id="not a list"),
-        pytest.param(lambda s: s["products"][0].pop("product_id"), id="no product id"),
-        pytest.param(lambda s: s["products"][0].pop("purl"), id="no purl field"),
-        pytest.param(lambda s: s["products"][0].pop("cpe"), id="no cpe field"),
-        pytest.param(lambda s: s["products"][0].update(product_id=""), id="an empty product id"),
-        pytest.param(lambda s: s["products"][0].update(purl="example-widget"), id="not a purl"),
-        pytest.param(lambda s: s["products"][0].update(cpe="example:platform:2"), id="not a cpe"),
-        pytest.param(lambda s: s["products"][0].update(name="Example"), id="an unknown field"),
-        pytest.param(lambda s: s["products"].append(s["products"][0]), id="a product twice"),
+        pytest.param(lambda s: s.update(products={}), id="an empty scope"),
+        pytest.param(
+            lambda s: s.update(products=[{"product_id": WIDGET, "purl": None, "cpe": None}]),
+            id="a list, not a set keyed by product id",
+        ),
+        pytest.param(lambda s: s["products"].update({"": {"purl": None, "cpe": None}}), id="no id"),
+        pytest.param(lambda s: s["products"][WIDGET].pop("purl"), id="no purl field"),
+        pytest.param(lambda s: s["products"][WIDGET].pop("cpe"), id="no cpe field"),
+        pytest.param(lambda s: s["products"][WIDGET].update(purl="widget"), id="not a purl"),
+        pytest.param(
+            lambda s: s["products"][WIDGET].update(purl="pkg:maven/@1.3.4"), id="a nameless purl"
+        ),
+        pytest.param(lambda s: s["products"][WIDGET].update(purl="pkg:rpm/ "), id="a blank purl"),
+        pytest.param(lambda s: s["products"][WIDGET].update(cpe="example:2"), id="not a cpe"),
+        pytest.param(lambda s: s["products"][WIDGET].update(cpe="cpe:2.3:"), id="a truncated cpe"),
+        pytest.param(lambda s: s["products"][WIDGET].update(name="Example"), id="an unknown field"),
+        pytest.param(lambda s: s.update(source="nist"), id="a scope on a non-vendor statement"),
+        pytest.param(lambda s: s.update(source="scanner"), id="a scope on the scanner's"),
     ],
 )
 def test_a_product_scope_out_of_contract_is_rejected(
@@ -499,6 +516,15 @@ def test_a_product_scope_out_of_contract_is_rejected(
     change(cvss["selected"] if target == "selected" else cvss["authority_scores"][-1])
     with pytest.raises(ValidationError):
         validator.validate(document)
+
+
+def test_a_vendor_statement_scoped_to_no_product_is_valid(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    cvss = _object(_scoped(document), "cvss")
+    cvss["authority_scores"][-1]["products"] = None
+    cvss["selected"]["products"] = None
+    validator.validate(document)
 
 
 D = "6c0a3f1e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"

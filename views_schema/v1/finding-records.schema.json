@@ -1545,10 +1545,12 @@
         "products": {
           "oneOf": [
             {
-              "type": "array",
-              "minItems": 1,
-              "uniqueItems": true,
-              "items": {
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": {
+                "minLength": 1
+              },
+              "additionalProperties": {
                 "$ref": "#/$defs/cvss_product"
               }
             },
@@ -1556,7 +1558,7 @@
               "type": "null"
             }
           ],
-          "description": "The products a vendor's CSAF/VEX score is for, as its document's `scores[].products` lists them; null when the statement isn't scoped to products (every other source's, a vendor's CVE-wide record, the scanner's)."
+          "description": "The products a vendor's CSAF/VEX score is for, keyed by the CSAF product id its document's `scores[].products` lists (a set: each id once); null when the statement isn't scoped to products (every other source's, a vendor's CVE-wide record, the scanner's)."
         }
       },
       "required": [
@@ -1570,36 +1572,48 @@
         "acquired_at",
         "products"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "source": {
+            "not": {
+              "const": "red-hat"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "products": {
+            "type": "null"
+          }
+        }
+      }
     },
     "cvss_product": {
       "type": "object",
-      "description": "One product a vendor's CVSS score is for, identified as its CSAF/VEX product tree identifies it: a relationship product (`default_component_of` and the like) by its component's package URL and its platform's CPE, a product-tree leaf by its own.",
+      "description": "How a vendor's CSAF/VEX product tree identifies one product its CVSS score is for. Each identifier is the scored product's own `product_identification_helper` value when it has one; for a relationship product (`default_component_of` and the like) that has none, the purl is its component's (`product_reference`) and the CPE its platform's (`relates_to_product_reference`).",
       "properties": {
-        "product_id": {
-          "type": "string",
-          "minLength": 1,
-          "description": "The CSAF product id the score lists."
-        },
         "purl": {
           "type": [
             "string",
             "null"
           ],
-          "pattern": "^pkg:[A-Za-z.+-][A-Za-z0-9.+-]*/.+",
-          "description": "The package URL (`product_identification_helper.purl`) of the product, or of a relationship product's component; null when the product tree gives none."
+          "minLength": 7,
+          "pattern": "^pkg:[A-Za-z.+-][A-Za-z0-9.+-]*/(?:[^/?#@\\s]+/)*[^/?#@\\s]+(?:@[^?#\\s]+)?(?:\\?[^#\\s]*)?(?:#\\S+)?$",
+          "description": "The package URL: a type and a nonempty name, then an optional version, qualifiers and subpath; null when the product tree gives none."
         },
         "cpe": {
           "type": [
             "string",
             "null"
           ],
-          "pattern": "^cpe:(/|2\\.3:)",
-          "description": "The CPE (`product_identification_helper.cpe`, 2.2 URI or 2.3 formatted) of the product, or of a relationship product's platform; null when the product tree gives none."
+          "minLength": 5,
+          "pattern": "^(cpe:2\\.3:[aho\\*\\-](:(((\\?*|\\*?)([a-zA-Z0-9\\-\\._]|(\\\\[\\\\\\*\\?!\"#\\$%&'\\(\\)\\+,/:;<=>@\\[\\]\\^`\\{\\|\\}~]))+(\\?*|\\*?))|[\\*\\-])){5}(:(([a-zA-Z]{2,3}(-([a-zA-Z]{2}|[0-9]{3}))?)|[\\*\\-]))(:(((\\?*|\\*?)([a-zA-Z0-9\\-\\._]|(\\\\[\\\\\\*\\?!\"#\\$%&'\\(\\)\\+,/:;<=>@\\[\\]\\^`\\{\\|\\}~]))+(\\?*|\\*?))|[\\*\\-])){4})|([c][pP][eE]:/[AHOaho]?(:[A-Za-z0-9\\._\\-~%]*){0,6})$",
+          "description": "The CPE, 2.2 URI or 2.3 formatted string, as CSAF 2.0 constrains it; null when the product tree gives none."
         }
       },
       "required": [
-        "product_id",
         "purl",
         "cpe"
       ],
@@ -1674,10 +1688,12 @@
         "products": {
           "oneOf": [
             {
-              "type": "array",
-              "minItems": 1,
-              "uniqueItems": true,
-              "items": {
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": {
+                "minLength": 1
+              },
+              "additionalProperties": {
                 "$ref": "#/$defs/cvss_product"
               }
             },
@@ -1685,14 +1701,14 @@
               "type": "null"
             }
           ],
-          "description": "The products a vendor's CSAF/VEX score is for, as its document's `scores[].products` lists them; null when the statement isn't scoped to products (every other source's, a vendor's CVE-wide record, the scanner's)."
+          "description": "The products a vendor's CSAF/VEX score is for, keyed by the CSAF product id its document's `scores[].products` lists (a set: each id once); null when the statement isn't scoped to products (every other source's, a vendor's CVE-wide record, the scanner's)."
         },
         "reason": {
           "type": "string",
           "enum": [
             "precedence"
           ],
-          "description": "Why it was selected: `precedence`, a vendor's score for a product its CSAF/VEX document scopes it to when that product is the finding's component, else the first source in ranking order with a 3.x score (a 4.0 score only when no source has 3.x)."
+          "description": "Why it was selected: `precedence`, a vendor's score scoped to a product that is the finding's component, else the first source in ranking order with a 3.x score (a 4.0 score only when no source has 3.x) among the statements scoped to no product. A score scoped only to other products is kept in `authority_scores` but never selected."
         }
       },
       "required": [
@@ -1707,7 +1723,23 @@
         "products",
         "reason"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "source": {
+            "not": {
+              "const": "red-hat"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "products": {
+            "type": "null"
+          }
+        }
+      }
     }
   }
 }

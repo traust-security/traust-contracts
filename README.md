@@ -500,12 +500,15 @@ severity it computed, and an effective severity never rides beside an unrated on
 advisory-backed finding the block also carries every authority's kept statement
 (`authority_scores`: source, version, vector, score, band, scorer, document, when fetched, and
 the `products` a vendor's CSAF/VEX score is for), the one `selected` by traust-core's precedence
-(a vendor's score for a product that is the finding's component; otherwise NIST, the
-GitHub-reviewed advisory, the CNA, an ADP, the vendor, then the scanner; 3.x before 4.0;
-`reason: precedence` either way), and `conflict` when two authorities' same-version 3.x bands
-differ. A scoped product names its CSAF product id and the package URL and CPE its product tree
-gives it (a relationship product's component purl and platform CPE), each null when the tree
-gives none; `products` is null for a statement scoped to no product. A selected statement always has a score and band. A
+(a vendor's score scoped to a product that is the finding's component; otherwise NIST, the
+GitHub-reviewed advisory, the CNA, an ADP, the vendor, then the scanner among the statements
+scoped to no product; 3.x before 4.0; `reason: precedence` either way), and `conflict` when two
+authorities' same-version 3.x bands differ. A score scoped only to other products is kept but
+never selected. `products` keys each scoped product by its CSAF product id, with the package URL
+and CPE its product tree gives it: the product's own identifiers, else a relationship product's
+component purl and platform CPE, each null when the tree gives none and checked as CSAF 2.0
+checks them (a purl also needs a name). It is null for a statement scoped to no product, and
+always null for a source other than the vendor. A selected statement always has a score and band. A
 basis of `authority` means the effective severity equals the selected statement's band, so it
 requires that statement (an authority's, never the scanner's) and at least one kept statement;
 that the selected one is among them is Core's to keep, since a schema can't compare the two. The
