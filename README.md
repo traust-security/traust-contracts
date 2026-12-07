@@ -510,8 +510,9 @@ before 4.0. A score scoped only to other products is kept but never selected, an
 null when no statement is eligible. The `vendor` source is any publisher's own statement (its CVE
 record or CSAF/VEX document); `publisher` names it as CSAF's `document.publisher` does (`name`,
 and the absolute `namespace` URL that identifies it), never null for the vendor and always null
-for every other source; two vendor statements are two authorities, for `conflict`, when their
-namespaces differ. A `product_scope` states the scope as the vendor's product tree does, each product
+for every other source. `conflict` compares only the statements eligible for the finding (scoped
+to no product, or to a product that is its component), and two vendor statements are two
+authorities when their namespaces differ. A `product_scope` states the scope as the vendor's product tree does, each product
 once: `scored`, the product ids the score lists, and `products`, every product the scope names
 keyed by id (the scored ones and every product their relationships reference, down to the
 leaves), each with its package URL, CPE and the relationship (category and both ends' ids) that
@@ -808,7 +809,9 @@ published Base remains (no authority statement selected and no vector of the rep
 traust-core otherwise takes as the Base: no source has a score, or every scored statement is
 scoped to other products), the finding view keeps an environmental challenge recorded with
 status `awaiting_base`: it is not applied, nothing is selected, no scored authority statement
-scoped to no product is kept, and the finding is unscored at the published level.
+scoped to no product is kept, no band is computed, and the finding is unscored at the published
+level (a score the report stated with no vector stays visible; a scanner word or a judgement may
+still label it).
 When a Base returns, traust-core re-applies it and checks its direction again.
 
 ## PQC vendor claims

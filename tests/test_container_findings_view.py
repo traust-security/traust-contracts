@@ -834,7 +834,22 @@ def test_a_challenge_with_no_eligible_base_stays_recorded_unapplied(
             id="waiting with the report's own scored vector",
         ),
         pytest.param(
-            lambda d: _object(d, "cvss").update(score="7.5"), id="waiting with a stale score"
+            lambda d: _object(d, "cvss").update(severity="high"), id="waiting with a computed band"
+        ),
+        pytest.param(
+            lambda d: (
+                _object(d, "cvss").update(basis="computed", severity="high"),
+                _object(d, "finding_view").update(effective_severity="high"),
+            ),
+            id="waiting with a computed basis and no vector",
+        ),
+        pytest.param(
+            lambda d: (
+                _object(d, "occurrence").update(severity="high"),
+                _object(d, "cvss").update(basis="scanner", severity="high"),
+                _object(d, "finding_view").update(effective_severity="high"),
+            ),
+            id="waiting with a computed band beside a scanner word",
         ),
         pytest.param(
             lambda d: _object(d, "cvss").update(
@@ -850,6 +865,25 @@ def test_a_challenge_waiting_for_a_base_out_of_contract_is_rejected(
     change(_base_lost(document))
     with pytest.raises(ValidationError):
         validator.validate(document)
+
+
+def test_a_score_only_report_still_waits_for_a_base(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    """A report that stated a score with no vector gives no Base to re-apply on, so the challenge
+    waits; the view still shows the occurrence's stated score."""
+    _object(_base_lost(document), "cvss")["score"] = "7.5"
+    validator.validate(document)
+
+
+def test_a_waiting_finding_may_keep_its_scanner_word(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    _base_lost(document)
+    _object(document, "occurrence")["severity"] = "high"
+    _object(document, "cvss")["basis"] = "scanner"
+    _object(document, "finding_view")["effective_severity"] = "high"
+    validator.validate(document)
 
 
 def test_a_corrected_base_never_waits_for_a_published_base(
