@@ -509,10 +509,12 @@ def test_a_vendor_statement_names_the_products_it_scores(
 def test_a_scoped_product_accepts_what_csaf_allows(
     validator: Draft202012Validator, document: dict[str, Any], product: str, field: str, value: Any
 ) -> None:
-    products = _products(_object(_scoped(document), "cvss")["selected"])
-    products[product][field] = value
-    if product == PLATFORM:
-        products[WIDGET]["relationship"]["category"] = "installed_with"
+    cvss = _object(_scoped(document), "cvss")
+    for statement in (cvss["authority_scores"][-1], cvss["selected"]):  # one statement, both copies
+        products = _products(statement)
+        products[product][field] = value
+        if product == PLATFORM:
+            products[WIDGET]["relationship"]["category"] = "installed_with"
     validator.validate(document)
 
 
@@ -521,11 +523,11 @@ def test_a_relationship_over_a_relationship_keeps_each_product_once(
 ) -> None:
     """A scored relationship whose component is itself an identifier-free relationship product,
     shared with a second scored product: the scope names each product once, by id."""
-    selected = _object(_scoped(document), "cvss")["selected"]
+    cvss = _object(_scoped(document), "cvss")
     bundle = "example-widget-with-runtime"
     runtime = "example-runtime-2.0"
     on_suite = f"{SUITE}:{bundle}"
-    selected["product_scope"] = {
+    scope = {
         "scored": [WIDGET, on_suite],
         "products": {
             WIDGET: _related("default_component_of", bundle, PLATFORM),
@@ -537,7 +539,17 @@ def test_a_relationship_over_a_relationship_keeps_each_product_once(
             SUITE: _leaf(cpe="cpe:/a:example:suite:3"),
         },
     }
+    cvss["authority_scores"][-1]["product_scope"] = copy.deepcopy(scope)
+    cvss["selected"]["product_scope"] = copy.deepcopy(scope)
     validator.validate(document)
+
+
+def test_the_selected_statement_requires_its_product_scope(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    del _object(_scoped(document), "cvss")["selected"]["product_scope"]
+    with pytest.raises(ValidationError):
+        validator.validate(document)
 
 
 def _set_product(product: str, field: str, value: Any) -> Any:
