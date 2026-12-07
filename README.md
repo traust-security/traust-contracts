@@ -498,10 +498,14 @@ severity — `computed` (the vector's band; the score, never a word, labels what
 The block is null when no occurrence reported the finding; a computed basis always carries the
 severity it computed, and an effective severity never rides beside an unrated one. For an
 advisory-backed finding the block also carries every authority's kept statement
-(`authority_scores`: source, version, vector, score, band, scorer, document, when fetched), the
-one `selected` by traust-core's precedence (NIST, the GitHub-reviewed advisory, the CNA, an ADP,
-Red Hat, then the scanner; 3.x before 4.0; `reason: precedence`), and `conflict` when two
-authorities' same-version 3.x bands differ. A selected statement always has a score and band. A
+(`authority_scores`: source, version, vector, score, band, scorer, document, when fetched, and
+the `products` a vendor's CSAF/VEX score is for), the one `selected` by traust-core's precedence
+(a vendor's score for a product that is the finding's component; otherwise NIST, the
+GitHub-reviewed advisory, the CNA, an ADP, the vendor, then the scanner; 3.x before 4.0;
+`reason: precedence` either way), and `conflict` when two authorities' same-version 3.x bands
+differ. A scoped product names its CSAF product id and the package URL and CPE its product tree
+gives it (a relationship product's component purl and platform CPE), each null when the tree
+gives none; `products` is null for a statement scoped to no product. A selected statement always has a score and band. A
 basis of `authority` means the effective severity equals the selected statement's band, so it
 requires that statement (an authority's, never the scanner's) and at least one kept statement;
 that the selected one is among them is Core's to keep, since a schema can't compare the two. The

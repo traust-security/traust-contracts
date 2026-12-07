@@ -346,6 +346,7 @@ NIST = {
     "scored_by": "nvd@nist.gov",
     "document": "nvd:CVE-2026-0001",
     "acquired_at": AT,
+    "products": None,
 }
 
 
@@ -422,6 +423,80 @@ def test_a_statement_carries_nothing_unknown(
     validator: Draft202012Validator, document: dict[str, Any]
 ) -> None:
     _object(_authority(document), "cvss")["authority_scores"][0]["reason"] = "precedence"
+    with pytest.raises(ValidationError):
+        validator.validate(document)
+
+
+# A fictional vendor's CSAF/VEX scores, each for the products its product tree names: a
+# relationship product (its component's purl, its platform's cpe) and a platform leaf (cpe only).
+SCOPED = {
+    **NIST,
+    "source": "red-hat",
+    "vector": "CVSS:3.1/AV:N/AC:H/PR:H/UI:N/S:U/C:L/I:L/A:L",
+    "score": "4.1",
+    "band": "medium",
+    "scored_by": "example-vendor",
+    "document": "csaf:CVE-2026-0001",
+    "products": [
+        {
+            "product_id": "example-platform-2:example-widget-0:1.4.2-1.noarch",
+            "purl": "pkg:rpm/example/example-widget@1.4.2-1?arch=noarch",
+            "cpe": "cpe:/a:example:platform:2",
+        },
+        {
+            "product_id": "example-suite-3",
+            "purl": None,
+            "cpe": "cpe:2.3:a:example:suite:3:*:*:*:*:*:*:*",
+        },
+    ],
+}
+
+
+def _scoped(document: dict[str, Any]) -> dict[str, Any]:
+    """The authority example with a vendor's product-scoped statement selected (D2) beside
+    NIST's, which is still kept."""
+    _authority(document)
+    cvss = _object(document, "cvss")
+    cvss["authority_scores"].append(copy.deepcopy(SCOPED))
+    cvss["selected"] = {**copy.deepcopy(SCOPED), "reason": "precedence"}
+    _object(document, "finding_view")["effective_severity"] = "medium"
+    return document
+
+
+def test_a_vendor_statement_names_the_products_it_scores(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    validator.validate(_scoped(document))
+
+
+def test_a_scoped_product_may_name_no_identifier(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    _object(_scoped(document), "cvss")["selected"]["products"][1]["cpe"] = None
+    validator.validate(document)
+
+
+@pytest.mark.parametrize("target", ["authority_scores", "selected"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(lambda s: s.update(products=[]), id="an empty scope"),
+        pytest.param(lambda s: s.update(products="example-suite-3"), id="not a list"),
+        pytest.param(lambda s: s["products"][0].pop("product_id"), id="no product id"),
+        pytest.param(lambda s: s["products"][0].pop("purl"), id="no purl field"),
+        pytest.param(lambda s: s["products"][0].pop("cpe"), id="no cpe field"),
+        pytest.param(lambda s: s["products"][0].update(product_id=""), id="an empty product id"),
+        pytest.param(lambda s: s["products"][0].update(purl="example-widget"), id="not a purl"),
+        pytest.param(lambda s: s["products"][0].update(cpe="example:platform:2"), id="not a cpe"),
+        pytest.param(lambda s: s["products"][0].update(name="Example"), id="an unknown field"),
+        pytest.param(lambda s: s["products"].append(s["products"][0]), id="a product twice"),
+    ],
+)
+def test_a_product_scope_out_of_contract_is_rejected(
+    validator: Draft202012Validator, document: dict[str, Any], target: str, change: Any
+) -> None:
+    cvss = _object(_scoped(document), "cvss")
+    change(cvss["selected"] if target == "selected" else cvss["authority_scores"][-1])
     with pytest.raises(ValidationError):
         validator.validate(document)
 
