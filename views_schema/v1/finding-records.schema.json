@@ -1592,13 +1592,13 @@
     },
     "cvss_product": {
       "type": "object",
-      "description": "One product a vendor's CVSS score is for, as its CSAF/VEX product tree identifies it: its own identifiers and, for a relationship product, both ends of the relationship with theirs, so a finding's component can be matched against any of them.",
+      "description": "One product a vendor's CVSS score is for, as its CSAF/VEX product tree identifies it: its own identifiers and, for a relationship product, the relationship's category and both ends with theirs. Whether the product is a finding's component is Core's selection, never either end alone.",
       "properties": {
         "purl": {
-          "$ref": "#/$defs/cvss_product_ids/properties/purl"
+          "$ref": "#/$defs/cvss_purl"
         },
         "cpe": {
-          "$ref": "#/$defs/cvss_product_ids/properties/cpe"
+          "$ref": "#/$defs/cvss_cpe"
         },
         "relationship": {
           "oneOf": [
@@ -1644,34 +1644,23 @@
       ],
       "additionalProperties": false
     },
-    "cvss_product_ids": {
-      "type": "object",
-      "description": "The identifiers a vendor's CSAF/VEX product tree gives one product (`product_identification_helper`); each null when it gives none.",
-      "properties": {
-        "purl": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "minLength": 7,
-          "pattern": "^pkg:[A-Za-z.+-][A-Za-z0-9.+-]*/(?:[^/?#\\s]+/)*[^/?#@\\s]+/*(?:@[^?#\\s]+)?(?:\\?[^#\\s]*)?(?:#\\S+)?$",
-          "description": "The package URL: a type and a nonempty name (namespace segments before it, trailing slashes after it), then an optional version, qualifiers and subpath."
-        },
-        "cpe": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "minLength": 5,
-          "pattern": "^(?:(cpe:2\\.3:[aho\\*\\-](:(((\\?*|\\*?)([a-zA-Z0-9\\-\\._]|(\\\\[\\\\\\*\\?!\"#\\$%&'\\(\\)\\+,/:;<=>@\\[\\]\\^`\\{\\|\\}~]))+(\\?*|\\*?))|[\\*\\-])){5}(:(([a-zA-Z]{2,3}(-([a-zA-Z]{2}|[0-9]{3}))?)|[\\*\\-]))(:(((\\?*|\\*?)([a-zA-Z0-9\\-\\._]|(\\\\[\\\\\\*\\?!\"#\\$%&'\\(\\)\\+,/:;<=>@\\[\\]\\^`\\{\\|\\}~]))+(\\?*|\\*?))|[\\*\\-])){4})|([c][pP][eE]:/[AHOaho]?(:[A-Za-z0-9\\._\\-~%]*){0,6}))$",
-          "description": "The CPE, 2.2 URI or 2.3 formatted string, as CSAF 2.0 constrains it, anchored at both ends."
-        }
-      },
-      "required": [
-        "purl",
-        "cpe"
+    "cvss_purl": {
+      "type": [
+        "string",
+        "null"
       ],
-      "additionalProperties": false
+      "minLength": 7,
+      "pattern": "^pkg:[A-Za-z.+-][A-Za-z0-9.+-]*/(?:[^/?#\\s]+/)*[^/?#@\\s]+/*(?:@[^?#\\s]+)?(?:\\?[^#\\s]*)?(?:#\\S+)?$",
+      "description": "A package URL as a vendor's CSAF/VEX product tree gives it (`product_identification_helper.purl`): a type and a nonempty name (namespace segments before it, trailing slashes after it), then an optional version, qualifiers and subpath; null when the tree gives none."
+    },
+    "cvss_cpe": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 5,
+      "pattern": "^(?:(cpe:2\\.3:[aho\\*\\-](:(((\\?*|\\*?)([a-zA-Z0-9\\-\\._]|(\\\\[\\\\\\*\\?!\"#\\$%&'\\(\\)\\+,/:;<=>@\\[\\]\\^`\\{\\|\\}~]))+(\\?*|\\*?))|[\\*\\-])){5}(:(([a-zA-Z]{2,3}(-([a-zA-Z]{2}|[0-9]{3}))?)|[\\*\\-]))(:(((\\?*|\\*?)([a-zA-Z0-9\\-\\._]|(\\\\[\\\\\\*\\?!\"#\\$%&'\\(\\)\\+,/:;<=>@\\[\\]\\^`\\{\\|\\}~]))+(\\?*|\\*?))|[\\*\\-])){4})|([c][pP][eE]:/[AHOaho]?(:[A-Za-z0-9\\._\\-~%]*){0,6}))$",
+      "description": "A CPE as a vendor's CSAF/VEX product tree gives it (`product_identification_helper.cpe`), 2.2 URI or 2.3 formatted string, as CSAF 2.0 constrains it, anchored at both ends; null when the tree gives none."
     },
     "cvss_product_reference": {
       "type": "object",
@@ -1683,10 +1672,10 @@
           "description": "The CSAF product id referenced."
         },
         "purl": {
-          "$ref": "#/$defs/cvss_product_ids/properties/purl"
+          "$ref": "#/$defs/cvss_purl"
         },
         "cpe": {
-          "$ref": "#/$defs/cvss_product_ids/properties/cpe"
+          "$ref": "#/$defs/cvss_cpe"
         }
       },
       "required": [

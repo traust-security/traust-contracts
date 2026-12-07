@@ -507,9 +507,9 @@ authorities' same-version 3.x bands differ. A score scoped only to other product
 never selected, and `selected` is null when no statement is eligible. `products` keys each
 scoped product by its CSAF product id, with the package URL and CPE its product tree gives it
 and, for a relationship product, the relationship's category and both ends with their ids and
-identifiers, so a finding's component can match any of them. Each identifier is null when the
-tree gives none; a CPE is checked as CSAF 2.0 checks it (anchored at both ends) and a purl needs
-a name. `products` is null for a statement scoped to no product, and always null for a source
+identifiers; whether a scored product is the finding's component is Core's selection, never
+either end alone. Each identifier is null when the tree gives none; a CPE is checked as CSAF
+2.0 checks it (anchored at both ends) and a purl needs a name. `products` is null for a statement scoped to no product, and always null for a source
 other than the vendor. A selected statement always has a score and band. A
 basis of `authority` means the effective severity equals the selected statement's band, so it
 requires that statement (an authority's, never the scanner's) and at least one kept statement;

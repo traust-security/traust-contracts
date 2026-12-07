@@ -582,6 +582,27 @@ def test_a_product_scope_out_of_contract_is_rejected(
         validator.validate(document)
 
 
+def _local_references(node: Any) -> list[str]:
+    if isinstance(node, list):
+        return [ref for item in node for ref in _local_references(item)]
+    if not isinstance(node, dict):
+        return []
+    own = node.get("$ref")
+    found = [own] if isinstance(own, str) and own.startswith("#") else []
+    return found + [ref for value in node.values() for ref in _local_references(value)]
+
+
+def test_a_product_scope_references_whole_definitions() -> None:
+    """Generators that type a schema from its `$defs` (the Go SDK's) take a local reference only
+    to a whole definition, `#/$defs/<name>`, never a pointer into one."""
+    definitions = json.loads(RECORDS.read_text())["$defs"]
+    scope = ("cvss_statement", "selected_cvss", "cvss_product", "cvss_product_reference")
+    references = [ref for name in scope for ref in _local_references(definitions[name])]
+    assert "#/$defs/cvss_purl" in references
+    for ref in references:
+        assert ref.count("/") == 2 and ref.removeprefix("#/$defs/") in definitions, ref
+
+
 def _scanner_selected(document: dict[str, Any]) -> dict[str, Any]:
     """The example's scanner-scored finding, its own statement kept and selected."""
     scanner = {
