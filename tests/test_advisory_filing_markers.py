@@ -17,6 +17,7 @@ from test_schema_only_fields_round_trip import REPORT
 
 from traust_contracts.models import Report
 from traust_contracts.v1.models.finding import DependencyProvenance
+from traust_contracts.v1.models.report import NotAffectedEntry
 from traust_contracts.v1.models.scan_result import ScanResult
 
 SCHEMA_DIR = Path(__file__).parent.parent / "artifacts_schema" / "v1"
@@ -150,3 +151,21 @@ def test_the_scan_model_keeps_an_explicit_null_marker_for_the_schema_to_refuse()
     out = ScanResult.from_dict(document).to_dict()
     assert out["findings"][0]["advisory_backed"] is None
     assert _errors(out, "vuln-findings.schema.json"), "a null marker validated"
+
+
+def test_a_rejected_edit_leaves_a_gapped_dependency_unchanged() -> None:
+    dependency = DependencyProvenance.model_validate(UNDETERMINED)
+    with pytest.raises(ValidationError):
+        dependency.classification = "affected"
+    with pytest.raises(ValidationError):
+        dependency.impact_artifact = None
+    assert dependency.model_dump(mode="json", exclude_none=True) == UNDETERMINED
+
+
+def test_a_rejected_edit_leaves_a_not_affected_entry_unchanged() -> None:
+    eliminated = {**UNDETERMINED}
+    del eliminated["gap"]
+    entry = NotAffectedEntry.model_validate({"dependency": eliminated, "rationale": "Out."})
+    with pytest.raises(ValidationError):
+        entry.dependency = DependencyProvenance.model_validate(UNDETERMINED)
+    assert entry.to_dict() == {"dependency": eliminated, "rationale": "Out."}

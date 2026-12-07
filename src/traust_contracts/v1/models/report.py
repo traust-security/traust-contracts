@@ -7,7 +7,7 @@ from typing import Annotated, Any
 from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from traust_contracts.v1.enums import ComponentTargetStrategy, RefKind, Severity
-from traust_contracts.v1.models._base import ContractModel
+from traust_contracts.v1.models._base import ContractModel, CrossFieldModel
 from traust_contracts.v1.models.finding import DependencyProvenance, Finding
 from traust_contracts.v1.timestamps import IsoTimestamp
 
@@ -239,7 +239,7 @@ _ELIMINATING = frozenset({"version_not_in_range", "not_imported"})
 _NEVER_ELIMINATED = frozenset({"affected", "likely_affected", "inconclusive", "not_observed"})
 
 
-class NotAffectedEntry(ContractModel):
+class NotAffectedEntry(CrossFieldModel):
     """One scanner-matched advisory the audit eliminated as not affected, and why: by an
     impact-analysis row (out of range, or not imported) or by a vendor statement cited in
     `reference`. govulncheck's not_observed never eliminates (it is evidence for triage).

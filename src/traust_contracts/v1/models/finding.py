@@ -15,7 +15,7 @@ from traust_contracts.v1.enums import (
     Severity,
     Validity,
 )
-from traust_contracts.v1.models._base import ContractModel
+from traust_contracts.v1.models._base import ContractModel, CrossFieldModel
 from traust_contracts.v1.timestamps import IsoTimestamp
 
 
@@ -71,7 +71,7 @@ class Disposition(ContractModel):
 _ELIMINATING = frozenset({"version_not_in_range", "not_imported"})
 
 
-class DependencyProvenance(ContractModel):
+class DependencyProvenance(CrossFieldModel):
     """Supply-chain provenance for a dependency finding —
     report.schema.json#/$defs/finding/properties/dependency.
 
