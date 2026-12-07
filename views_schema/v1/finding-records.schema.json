@@ -1662,12 +1662,12 @@
         "product_reference": {
           "type": "string",
           "minLength": 1,
-          "description": "The product id that is installed on, or a component of, the other (`product_reference`)."
+          "description": "The relationship's first product id (`product_reference`); `category` says how it relates to the second."
         },
         "relates_to_product_reference": {
           "type": "string",
           "minLength": 1,
-          "description": "The product id it relates to (`relates_to_product_reference`)."
+          "description": "The relationship's second product id (`relates_to_product_reference`)."
         }
       },
       "required": [

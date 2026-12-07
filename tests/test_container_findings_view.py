@@ -584,9 +584,12 @@ def _end(field: str, value: Any) -> Any:
         ),
         pytest.param(_set_product(SUITE, "cpe", "example:2"), id="not a cpe"),
         pytest.param(_set_product(SUITE, "cpe", "cpe:2.3:"), id="a truncated cpe"),
-        pytest.param(_set_product(SUITE, "cpe", "note: cpe:/a:example:platform"), id="text before"),
         pytest.param(
-            _set_product(SUITE, "cpe", "cpe:2.3:a:example:suite:3:*:*:*:*:*:*:* x"), id="text after"
+            _set_product(SUITE, "cpe", "urn:cpe:/a:example:platform"), id="text before a cpe"
+        ),
+        pytest.param(
+            _set_product(SUITE, "cpe", "cpe:2.3:a:example:suite:3:*:*:*:*:*:*:*:extra"),
+            id="text after a cpe",
         ),
         pytest.param(_set_product(SUITE, "cpe", "cpe:/a:example:platform:2\n"), id="cpe newline"),
         pytest.param(_end("category", "bundled_with"), id="not a CSAF relationship category"),
