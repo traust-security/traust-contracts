@@ -450,11 +450,13 @@ SCOPED = {
                     "product_id": "example-widget-0:1.4.2-1.noarch",
                     "purl": "pkg:rpm/example/example-widget@1.4.2-1?arch=noarch",
                     "cpe": None,
+                    "relationship": None,
                 },
                 "relates_to_product_reference": {
                     "product_id": "example-platform-2",
                     "purl": None,
                     "cpe": "cpe:/a:example:platform:2",
+                    "relationship": None,
                 },
             },
         },
@@ -570,6 +572,21 @@ def _set_in(path: tuple[str, ...], field: str, value: Any) -> Any:
             lambda s: s["products"][WIDGET]["relationship"].pop("relates_to_product_reference"),
             id="a relationship with one end",
         ),
+        pytest.param(
+            _set_in(("products", SUITE), "purl", "pkg:maven/org.example/widget\n"),
+            id="a purl with a trailing newline",
+        ),
+        pytest.param(
+            _set_in(("products", SUITE), "cpe", "cpe:/a:example:platform:2\n"),
+            id="a cpe with a trailing newline",
+        ),
+        pytest.param(
+            lambda s: _at(s, _COMPONENT).pop("relationship"), id="an end, no relationship"
+        ),
+        pytest.param(
+            _set_in(_COMPONENT, "relationship", {"category": "installed_on"}),
+            id="an end's relationship with no ends",
+        ),
         pytest.param(lambda s: s.update(source="nist"), id="a scope on a non-vendor statement"),
     ],
 )
@@ -578,6 +595,36 @@ def test_a_product_scope_out_of_contract_is_rejected(
 ) -> None:
     cvss = _object(_scoped(document), "cvss")
     change(cvss["selected"] if target == "selected" else cvss["authority_scores"][-1])
+    with pytest.raises(ValidationError):
+        validator.validate(document)
+
+
+def test_an_end_defined_by_a_relationship_keeps_the_whole_path(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    """A scored relationship whose component is itself a relationship product with no
+    identifiers of its own keeps the inner relationship, down to the leaf's purl."""
+    selected = _object(_scoped(document), "cvss")["selected"]
+    inner = {
+        "category": "installed_with",
+        "product_reference": {
+            "product_id": "example-widget-0:1.4.2-1.noarch",
+            "purl": "pkg:rpm/example/example-widget@1.4.2-1?arch=noarch",
+            "cpe": None,
+            "relationship": None,
+        },
+        "relates_to_product_reference": {
+            "product_id": "example-runtime-2.0",
+            "purl": "pkg:rpm/example/example-runtime@2.0",
+            "cpe": None,
+            "relationship": None,
+        },
+    }
+    _at(selected, _COMPONENT).update(
+        product_id="example-widget-with-runtime", purl=None, relationship=inner
+    )
+    validator.validate(document)
+    _at(selected, (*_COMPONENT, "relationship", "product_reference")).pop("purl")
     with pytest.raises(ValidationError):
         validator.validate(document)
 
@@ -596,7 +643,15 @@ def test_a_product_scope_references_whole_definitions() -> None:
     """Generators that type a schema from its `$defs` (the Go SDK's) take a local reference only
     to a whole definition, `#/$defs/<name>`, never a pointer into one."""
     definitions = json.loads(RECORDS.read_text())["$defs"]
-    scope = ("cvss_statement", "selected_cvss", "cvss_product", "cvss_product_reference")
+    scope = (
+        "cvss_statement",
+        "selected_cvss",
+        "cvss_product",
+        "cvss_product_relationship",
+        "cvss_product_reference",
+        "cvss_purl",
+        "cvss_cpe",
+    )
     references = [ref for name in scope for ref in _local_references(definitions[name])]
     assert "#/$defs/cvss_purl" in references
     for ref in references:

@@ -1592,7 +1592,7 @@
     },
     "cvss_product": {
       "type": "object",
-      "description": "One product a vendor's CVSS score is for, as its CSAF/VEX product tree identifies it: its own identifiers and, for a relationship product, the relationship's category and both ends with theirs. Whether the product is a finding's component is Core's selection, never either end alone.",
+      "description": "One product a vendor's CVSS score is for, as its CSAF/VEX product tree identifies it: its own identifiers and, for a relationship product, the relationship that defines it. Whether the product is a finding's component is Core's selection, never either end alone.",
       "properties": {
         "purl": {
           "$ref": "#/$defs/cvss_purl"
@@ -1603,44 +1603,48 @@
         "relationship": {
           "oneOf": [
             {
-              "type": "object",
-              "properties": {
-                "category": {
-                  "type": "string",
-                  "enum": [
-                    "default_component_of",
-                    "external_component_of",
-                    "installed_on",
-                    "installed_with",
-                    "optional_component_of"
-                  ],
-                  "description": "CSAF 2.0's relationship category, as the document states it."
-                },
-                "product_reference": {
-                  "$ref": "#/$defs/cvss_product_reference"
-                },
-                "relates_to_product_reference": {
-                  "$ref": "#/$defs/cvss_product_reference"
-                }
-              },
-              "required": [
-                "category",
-                "product_reference",
-                "relates_to_product_reference"
-              ],
-              "additionalProperties": false
+              "$ref": "#/$defs/cvss_product_relationship"
             },
             {
               "type": "null"
             }
           ],
-          "description": "The relationship that defines the product (`product_tree.relationships[]`); null for a product-tree leaf."
+          "description": "The relationship that defines the product (`product_tree.relationships[]`); null when the product is a product-tree leaf."
         }
       },
       "required": [
         "purl",
         "cpe",
         "relationship"
+      ],
+      "additionalProperties": false
+    },
+    "cvss_product_relationship": {
+      "type": "object",
+      "description": "A CSAF relationship: its category and both ends. An end defined by a relationship of its own carries it too, so the whole path to the identified products is kept (CSAF forbids cycles).",
+      "properties": {
+        "category": {
+          "type": "string",
+          "enum": [
+            "default_component_of",
+            "external_component_of",
+            "installed_on",
+            "installed_with",
+            "optional_component_of"
+          ],
+          "description": "CSAF 2.0's relationship category, as the document states it."
+        },
+        "product_reference": {
+          "$ref": "#/$defs/cvss_product_reference"
+        },
+        "relates_to_product_reference": {
+          "$ref": "#/$defs/cvss_product_reference"
+        }
+      },
+      "required": [
+        "category",
+        "product_reference",
+        "relates_to_product_reference"
       ],
       "additionalProperties": false
     },
@@ -1651,7 +1655,11 @@
       ],
       "minLength": 7,
       "pattern": "^pkg:[A-Za-z.+-][A-Za-z0-9.+-]*/(?:[^/?#\\s]+/)*[^/?#@\\s]+/*(?:@[^?#\\s]+)?(?:\\?[^#\\s]*)?(?:#\\S+)?$",
-      "description": "A package URL as a vendor's CSAF/VEX product tree gives it (`product_identification_helper.purl`): a type and a nonempty name (namespace segments before it, trailing slashes after it), then an optional version, qualifiers and subpath; null when the tree gives none."
+      "description": "A package URL as a vendor's CSAF/VEX product tree gives it (`product_identification_helper.purl`): a type and a nonempty name (namespace segments before it, trailing slashes after it), then an optional version, qualifiers and subpath; null when the tree gives none. The whitespace guard stops Python validators, where $ matches before a final newline, accepting a trailing newline.",
+      "not": {
+        "type": "string",
+        "pattern": "\\s"
+      }
     },
     "cvss_cpe": {
       "type": [
@@ -1660,11 +1668,15 @@
       ],
       "minLength": 5,
       "pattern": "^(?:(cpe:2\\.3:[aho\\*\\-](:(((\\?*|\\*?)([a-zA-Z0-9\\-\\._]|(\\\\[\\\\\\*\\?!\"#\\$%&'\\(\\)\\+,/:;<=>@\\[\\]\\^`\\{\\|\\}~]))+(\\?*|\\*?))|[\\*\\-])){5}(:(([a-zA-Z]{2,3}(-([a-zA-Z]{2}|[0-9]{3}))?)|[\\*\\-]))(:(((\\?*|\\*?)([a-zA-Z0-9\\-\\._]|(\\\\[\\\\\\*\\?!\"#\\$%&'\\(\\)\\+,/:;<=>@\\[\\]\\^`\\{\\|\\}~]))+(\\?*|\\*?))|[\\*\\-])){4})|([c][pP][eE]:/[AHOaho]?(:[A-Za-z0-9\\._\\-~%]*){0,6}))$",
-      "description": "A CPE as a vendor's CSAF/VEX product tree gives it (`product_identification_helper.cpe`), 2.2 URI or 2.3 formatted string, as CSAF 2.0 constrains it, anchored at both ends; null when the tree gives none."
+      "description": "A CPE as a vendor's CSAF/VEX product tree gives it (`product_identification_helper.cpe`), 2.2 URI or 2.3 formatted string, as CSAF 2.0 constrains it, anchored at both ends; null when the tree gives none. The whitespace guard stops Python validators, where $ matches before a final newline, accepting a trailing newline.",
+      "not": {
+        "type": "string",
+        "pattern": "\\s"
+      }
     },
     "cvss_product_reference": {
       "type": "object",
-      "description": "One end of a CSAF relationship: the product id it references and that product's identifiers.",
+      "description": "One end of a CSAF relationship: the product id it references, that product's identifiers, and the relationship that defines it when it is a relationship product.",
       "properties": {
         "product_id": {
           "type": "string",
@@ -1676,12 +1688,24 @@
         },
         "cpe": {
           "$ref": "#/$defs/cvss_cpe"
+        },
+        "relationship": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/cvss_product_relationship"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The relationship that defines the product (`product_tree.relationships[]`); null when the product is a product-tree leaf."
         }
       },
       "required": [
         "product_id",
         "purl",
-        "cpe"
+        "cpe",
+        "relationship"
       ],
       "additionalProperties": false
     },
