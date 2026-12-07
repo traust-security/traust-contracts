@@ -786,6 +786,22 @@ trusts. traust-core refuses a decision carrying both a `severity` and a
 countersign through the service or REST, a restatement and its own re-application. A lowering
 still waits for a person's countersign before the finding counts at it.
 
+## Advisory-backed findings
+
+A report or vuln-findings finding that files a scanner-matched advisory (a CVE, GHSA or
+other OSV id matched to a dependency, package or image) sets `advisory_backed: true` and
+carries the `finding.dependency` block; a finding the audit found in the code itself omits
+the marker. traust-core's report checks use the marker, never the finding's prose, to require
+the block on new reports.
+
+A filed match whose impact row says `version_not_in_range` or `not_imported` would be a
+`not_affected` entry, unless the evidence doesn't settle it: the sources' affected ranges
+disagree on the installed version, the advisory's other ecosystems have no coverage rule, or
+the row's verdict contradicts the in-range installed version. Its `dependency.gap` is then
+`undetermined` (one of traust-core's impact gap states), beside the row's `classification`
+and `impact_artifact`; the schema refuses a gap anywhere else, and a `not_affected` entry
+never carries one. The producer that files the match writes it.
+
 ## PQC vendor claims
 
 `artifacts_schema/v1/pqc-vendor-claims.schema.json` is a declared reference document
