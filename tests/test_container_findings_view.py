@@ -428,8 +428,8 @@ def test_a_statement_carries_nothing_unknown(
 
 
 # A fictional vendor's CSAF/VEX scores, each for the products its product tree names, keyed by
-# CSAF product id: a relationship product (its component's purl, its platform's cpe) and a
-# platform leaf (cpe only).
+# CSAF product id: a relationship product (a package that is a component of a platform) and a
+# platform leaf with its own CPE.
 WIDGET = "example-platform-2:example-widget-0:1.4.2-1.noarch"
 SUITE = "example-suite-3"
 SCOPED = {
@@ -442,12 +442,37 @@ SCOPED = {
     "document": "csaf:CVE-2026-0001",
     "products": {
         WIDGET: {
-            "purl": "pkg:rpm/example/example-widget@1.4.2-1?arch=noarch",
-            "cpe": "cpe:/a:example:platform:2",
+            "purl": None,
+            "cpe": None,
+            "relationship": {
+                "category": "default_component_of",
+                "product_reference": {
+                    "product_id": "example-widget-0:1.4.2-1.noarch",
+                    "purl": "pkg:rpm/example/example-widget@1.4.2-1?arch=noarch",
+                    "cpe": None,
+                },
+                "relates_to_product_reference": {
+                    "product_id": "example-platform-2",
+                    "purl": None,
+                    "cpe": "cpe:/a:example:platform:2",
+                },
+            },
         },
-        SUITE: {"purl": None, "cpe": "cpe:2.3:a:example:suite:3:*:*:*:*:*:*:*"},
+        SUITE: {
+            "purl": None,
+            "cpe": "cpe:2.3:a:example:suite:3:*:*:*:*:*:*:*",
+            "relationship": None,
+        },
     },
 }
+_COMPONENT = ("products", WIDGET, "relationship", "product_reference")
+_PLATFORM = ("products", WIDGET, "relationship", "relates_to_product_reference")
+
+
+def _at(statement: dict[str, Any], path: tuple[str, ...]) -> dict[str, Any]:
+    for key in path:
+        statement = statement[key]
+    return statement
 
 
 def _scoped(document: dict[str, Any]) -> dict[str, Any]:
@@ -468,21 +493,40 @@ def test_a_vendor_statement_names_the_products_it_scores(
 
 
 @pytest.mark.parametrize(
-    ("field", "value"),
+    ("path", "field", "value"),
     [
-        ("cpe", None),  # a product its tree gives no identifier
-        ("cpe", "cPe:/a:example:platform:2"),  # CSAF's 2.2 URI binding is case-insensitive
-        ("cpe", "cpe:/a:example:platform"),
-        ("purl", "pkg:npm/%40example/widget@1.0.0"),
-        ("purl", "pkg:oci/example-widget?repository_url=registry.example.com/example/widget"),
-        ("purl", "pkg:maven/org.example/widget"),  # a vendor may name no version
+        (("products", SUITE), "cpe", None),  # a product its tree gives no identifier
+        (("products", SUITE), "cpe", "cPe:/a:example:platform:2"),  # case-insensitive 2.2 URI
+        (("products", SUITE), "cpe", "cpe:/a:example:platform"),
+        (("products", SUITE), "purl", "pkg:npm/%40example/widget@1.0.0"),
+        (("products", SUITE), "purl", "pkg:npm/@example/widget@1.0.0"),  # unencoded npm scope
+        (("products", SUITE), "purl", "pkg:generic/widget/"),  # a trailing slash
+        (("products", SUITE), "purl", "pkg:maven/org.example/widget"),  # no version
+        (
+            ("products", SUITE),
+            "purl",
+            "pkg:oci/example-widget?repository_url=registry.example.com/example/widget",
+        ),
+        (("products", WIDGET), "purl", "pkg:rpm/example/example-widget@1.4.2-1?distro=p-2"),
+        (_PLATFORM, "purl", "pkg:rpm/example/example-runtime@2.0"),  # installed_with's package
     ],
 )
 def test_a_scoped_product_accepts_what_csaf_allows(
-    validator: Draft202012Validator, document: dict[str, Any], field: str, value: Any
+    validator: Draft202012Validator,
+    document: dict[str, Any],
+    path: tuple[str, ...],
+    field: str,
+    value: Any,
 ) -> None:
-    _object(_scoped(document), "cvss")["selected"]["products"][SUITE][field] = value
+    selected = _object(_scoped(document), "cvss")["selected"]
+    _at(selected, path)[field] = value
+    if path == _PLATFORM:
+        _at(selected, ("products", WIDGET, "relationship"))["category"] = "installed_with"
     validator.validate(document)
+
+
+def _set_in(path: tuple[str, ...], field: str, value: Any) -> Any:
+    return lambda s: _at(s, path).update({field: value})
 
 
 @pytest.mark.parametrize("target", ["authority_scores", "selected"])
@@ -494,19 +538,39 @@ def test_a_scoped_product_accepts_what_csaf_allows(
             lambda s: s.update(products=[{"product_id": WIDGET, "purl": None, "cpe": None}]),
             id="a list, not a set keyed by product id",
         ),
-        pytest.param(lambda s: s["products"].update({"": {"purl": None, "cpe": None}}), id="no id"),
-        pytest.param(lambda s: s["products"][WIDGET].pop("purl"), id="no purl field"),
-        pytest.param(lambda s: s["products"][WIDGET].pop("cpe"), id="no cpe field"),
-        pytest.param(lambda s: s["products"][WIDGET].update(purl="widget"), id="not a purl"),
         pytest.param(
-            lambda s: s["products"][WIDGET].update(purl="pkg:maven/@1.3.4"), id="a nameless purl"
+            lambda s: s["products"].update({"": s["products"][SUITE]}), id="an empty product id"
         ),
-        pytest.param(lambda s: s["products"][WIDGET].update(purl="pkg:rpm/ "), id="a blank purl"),
-        pytest.param(lambda s: s["products"][WIDGET].update(cpe="example:2"), id="not a cpe"),
-        pytest.param(lambda s: s["products"][WIDGET].update(cpe="cpe:2.3:"), id="a truncated cpe"),
-        pytest.param(lambda s: s["products"][WIDGET].update(name="Example"), id="an unknown field"),
+        pytest.param(lambda s: s["products"][SUITE].pop("purl"), id="no purl field"),
+        pytest.param(lambda s: s["products"][SUITE].pop("cpe"), id="no cpe field"),
+        pytest.param(lambda s: s["products"][SUITE].pop("relationship"), id="no relationship"),
+        pytest.param(_set_in(("products", SUITE), "name", "Example"), id="an unknown field"),
+        pytest.param(_set_in(("products", SUITE), "purl", "widget"), id="not a purl"),
+        pytest.param(_set_in(("products", SUITE), "purl", "pkg:maven/@1.3.4"), id="nameless"),
+        pytest.param(_set_in(("products", SUITE), "purl", "pkg:rpm/ "), id="a blank purl"),
+        pytest.param(_set_in(("products", SUITE), "cpe", "example:2"), id="not a cpe"),
+        pytest.param(_set_in(("products", SUITE), "cpe", "cpe:2.3:"), id="a truncated cpe"),
+        pytest.param(
+            _set_in(("products", SUITE), "cpe", "note: cpe:/a:example:platform"),
+            id="text before a cpe",
+        ),
+        pytest.param(
+            _set_in(("products", SUITE), "cpe", "cpe:2.3:a:example:suite:3:*:*:*:*:*:*:* x"),
+            id="text after a cpe",
+        ),
+        pytest.param(
+            _set_in(("products", WIDGET, "relationship"), "category", "bundled_with"),
+            id="not a CSAF relationship category",
+        ),
+        pytest.param(lambda s: _at(s, _COMPONENT).pop("product_id"), id="an end with no id"),
+        pytest.param(_set_in(_COMPONENT, "product_id", ""), id="an end with an empty id"),
+        pytest.param(_set_in(_PLATFORM, "cpe", "platform-2"), id="an end with a bad cpe"),
+        pytest.param(lambda s: _at(s, _PLATFORM).pop("purl"), id="an end with no purl field"),
+        pytest.param(
+            lambda s: s["products"][WIDGET]["relationship"].pop("relates_to_product_reference"),
+            id="a relationship with one end",
+        ),
         pytest.param(lambda s: s.update(source="nist"), id="a scope on a non-vendor statement"),
-        pytest.param(lambda s: s.update(source="scanner"), id="a scope on the scanner's"),
     ],
 )
 def test_a_product_scope_out_of_contract_is_rejected(
@@ -518,12 +582,50 @@ def test_a_product_scope_out_of_contract_is_rejected(
         validator.validate(document)
 
 
-def test_a_vendor_statement_scoped_to_no_product_is_valid(
+def _scanner_selected(document: dict[str, Any]) -> dict[str, Any]:
+    """The example's scanner-scored finding, its own statement kept and selected."""
+    scanner = {
+        **NIST,
+        "source": "scanner",
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+        "score": "7.5",
+        "band": "high",
+        "scored_by": None,
+        "document": "occurrence",
+        "acquired_at": None,
+    }
+    _object(document, "cvss").update(
+        authority_scores=[], selected={**scanner, "reason": "precedence"}
+    )
+    return document
+
+
+def test_the_scanner_s_statement_is_never_product_scoped(
     validator: Draft202012Validator, document: dict[str, Any]
 ) -> None:
-    cvss = _object(_scoped(document), "cvss")
-    cvss["authority_scores"][-1]["products"] = None
-    cvss["selected"]["products"] = None
+    validator.validate(_scanner_selected(document))
+    _object(document, "cvss")["selected"]["products"] = copy.deepcopy(SCOPED["products"])
+    with pytest.raises(ValidationError):
+        validator.validate(document)
+
+
+def test_a_vendor_cve_wide_statement_is_kept_beside_the_selected_one(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    _authority(document)
+    _object(document, "cvss")["authority_scores"].append({**SCOPED, "products": None})
+    validator.validate(document)
+
+
+def test_a_vendor_cve_wide_statement_can_be_the_one_selected(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    _authority(document)
+    wide = {**SCOPED, "products": None}
+    _object(document, "cvss").update(
+        authority_scores=[wide], selected={**wide, "reason": "precedence"}
+    )
+    _object(document, "finding_view")["effective_severity"] = "medium"
     validator.validate(document)
 
 

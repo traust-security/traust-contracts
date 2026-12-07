@@ -504,11 +504,13 @@ the `products` a vendor's CSAF/VEX score is for), the one `selected` by traust-c
 GitHub-reviewed advisory, the CNA, an ADP, the vendor, then the scanner among the statements
 scoped to no product; 3.x before 4.0; `reason: precedence` either way), and `conflict` when two
 authorities' same-version 3.x bands differ. A score scoped only to other products is kept but
-never selected. `products` keys each scoped product by its CSAF product id, with the package URL
-and CPE its product tree gives it: the product's own identifiers, else a relationship product's
-component purl and platform CPE, each null when the tree gives none and checked as CSAF 2.0
-checks them (a purl also needs a name). It is null for a statement scoped to no product, and
-always null for a source other than the vendor. A selected statement always has a score and band. A
+never selected, and `selected` is null when no statement is eligible. `products` keys each
+scoped product by its CSAF product id, with the package URL and CPE its product tree gives it
+and, for a relationship product, the relationship's category and both ends with their ids and
+identifiers, so a finding's component can match any of them. Each identifier is null when the
+tree gives none; a CPE is checked as CSAF 2.0 checks it (anchored at both ends) and a purl needs
+a name. `products` is null for a statement scoped to no product, and always null for a source
+other than the vendor. A selected statement always has a score and band. A
 basis of `authority` means the effective severity equals the selected statement's band, so it
 requires that statement (an authority's, never the scanner's) and at least one kept statement;
 that the selected one is among them is Core's to keep, since a schema can't compare the two. The
