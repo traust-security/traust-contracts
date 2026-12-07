@@ -841,6 +841,31 @@
                   "properties": {
                     "selected": {
                       "type": "null"
+                    },
+                    "score": {
+                      "type": "null"
+                    },
+                    "vector": {
+                      "type": "null"
+                    },
+                    "authority_scores": {
+                      "not": {
+                        "contains": {
+                          "type": "object",
+                          "properties": {
+                            "product_scope": {
+                              "type": "null"
+                            },
+                            "score": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "product_scope",
+                            "score"
+                          ]
+                        }
+                      }
                     }
                   }
                 },
@@ -854,7 +879,7 @@
               }
             }
           },
-          "description": "An environmental challenge is over an advisory's published Base vector: the finding names its advisory, and the selected statement stays visible; a challenge waiting for a Base (`awaiting_base`) is one with no statement selected."
+          "description": "An environmental challenge is over an advisory's published Base vector: the finding names its advisory, and the selected statement stays visible; a challenge waiting for a Base (`awaiting_base`) has none: no statement selected, no scored authority statement scoped to no product kept, and no vector of the report's own (the copy Core takes as the Base when no authority is selected), so the finding is unscored."
         },
         {
           "if": {
@@ -1404,7 +1429,7 @@
         },
         "conflict": {
           "type": "boolean",
-          "description": "True when two authorities' 3.x statements of the same version fall in different bands."
+          "description": "True when two authorities' 3.x statements of the same version fall in different bands. Two vendor statements are two authorities when their `publisher` namespaces differ."
         },
         "challenge": {
           "oneOf": [
@@ -1457,7 +1482,7 @@
         "status": {
           "type": "string",
           "enum": ["applied", "awaiting_signoff", "awaiting_base"],
-          "description": "`applied`: the effective severity follows it (a raise, or a countersigned lowering). `awaiting_signoff`: a lowering waiting for a person's countersign; the severity it would replace stands. `awaiting_base`: an environmental challenge kept recorded but not applied while no eligible published Base exists (nothing selected: no source has a score, or every scored statement is scoped to other products), so the finding is unscored at the published level; when a Base returns, Core re-applies it (D18) and checks its direction again (D17)."
+          "description": "`applied`: the effective severity follows it (a raise, or a countersigned lowering). `awaiting_signoff`: a lowering waiting for a person's countersign; the severity it would replace stands. `awaiting_base`: an environmental challenge kept recorded but not applied while no eligible published Base exists (no authority statement selected and no vector of the report's own: no source has a score, or every scored statement is scoped to other products), so the finding is unscored at the published level; when a Base returns, Core re-applies it (D18) and checks its direction again (D17)."
         },
         "decision_id": {
           "type": "string",
@@ -1649,12 +1674,12 @@
         "namespace": {
           "type": "string",
           "format": "uri",
-          "pattern": "^https?://\\S+$",
+          "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:\\S+$",
           "not": {
             "type": "string",
             "pattern": "\\s"
           },
-          "description": "The URL that identifies the publisher (`document.publisher.namespace`), the key vendor statements are compared by. The whitespace guard stops Python validators, where $ matches before a final newline, accepting a trailing newline."
+          "description": "The absolute URL that identifies the publisher (`document.publisher.namespace`; CSAF allows any scheme), the key vendor statements are compared by. The whitespace guard stops Python validators, where $ matches before a final newline, accepting a trailing newline."
         }
       },
       "required": [

@@ -509,8 +509,9 @@ the CNA, an ADP, the vendor, then the scanner among the statements scoped to no 
 before 4.0. A score scoped only to other products is kept but never selected, and `selected` is
 null when no statement is eligible. The `vendor` source is any publisher's own statement (its CVE
 record or CSAF/VEX document); `publisher` names it as CSAF's `document.publisher` does (`name`,
-and the `namespace` URL that identifies it), never null for the vendor and always null for every
-other source. A `product_scope` states the scope as the vendor's product tree does, each product
+and the absolute `namespace` URL that identifies it), never null for the vendor and always null
+for every other source; two vendor statements are two authorities, for `conflict`, when their
+namespaces differ. A `product_scope` states the scope as the vendor's product tree does, each product
 once: `scored`, the product ids the score lists, and `products`, every product the scope names
 keyed by id (the scored ones and every product their relationships reference, down to the
 leaves), each with its package URL, CPE and the relationship (category and both ends' ids) that
@@ -803,9 +804,11 @@ trusts. traust-core refuses a decision carrying both a `severity` and a
 `challenged_cvss_vector` on every path that writes one: an assessment's proposal, a person's
 countersign through the service or REST, a restatement and its own re-application. A lowering
 still waits for a person's countersign before the finding counts at it. When no eligible
-published Base remains (nothing selected: no source has a score, or every scored statement is
+published Base remains (no authority statement selected and no vector of the report's own, which
+traust-core otherwise takes as the Base: no source has a score, or every scored statement is
 scoped to other products), the finding view keeps an environmental challenge recorded with
-status `awaiting_base`: it is not applied, and the finding is unscored at the published level.
+status `awaiting_base`: it is not applied, nothing is selected, no scored authority statement
+scoped to no product is kept, and the finding is unscored at the published level.
 When a Base returns, traust-core re-applies it and checks its direction again.
 
 ## PQC vendor claims

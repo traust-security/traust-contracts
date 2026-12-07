@@ -618,13 +618,15 @@ def test_a_product_scope_out_of_contract_is_rejected(
 @pytest.mark.parametrize(
     "change",
     [
-        pytest.param(lambda s: s.update(source="red-hat"), id="a vendor named in the source"),
         pytest.param(lambda s: s.update(publisher=None), id="a vendor with no publisher"),
         pytest.param(lambda s: s.pop("publisher"), id="no publisher field"),
         pytest.param(lambda s: s["publisher"].pop("namespace"), id="a publisher with no namespace"),
         pytest.param(lambda s: s["publisher"].update(name=""), id="a publisher with no name"),
         pytest.param(
             lambda s: s["publisher"].update(namespace="vendor.example"), id="a namespace not a URL"
+        ),
+        pytest.param(
+            lambda s: s["publisher"].update(namespace="/security"), id="a relative namespace"
         ),
         pytest.param(
             lambda s: s["publisher"].update(namespace="https://vendor.example\n"),
@@ -640,6 +642,30 @@ def test_a_vendor_statement_names_its_publisher(
     change(cvss["selected"] if target == "selected" else cvss["authority_scores"][-1])
     with pytest.raises(ValidationError):
         validator.validate(document)
+
+
+@pytest.mark.parametrize("target", ["authority_scores", "selected"])
+def test_the_retired_vendor_named_source_is_rejected(
+    validator: Draft202012Validator, document: dict[str, Any], target: str
+) -> None:
+    """An otherwise valid statement scoped to nothing and naming no publisher: only its source
+    can reject it."""
+    cvss = _object(_authority(document), "cvss")
+    statement = cvss["selected"] if target == "selected" else cvss["authority_scores"][0]
+    validator.validate(document)
+    statement["source"] = "red-hat"
+    with pytest.raises(ValidationError):
+        validator.validate(document)
+
+
+@pytest.mark.parametrize("namespace", ["ftp://vendor.example/security", "urn:example:vendor"])
+def test_a_publisher_namespace_is_any_absolute_url(
+    validator: Draft202012Validator, document: dict[str, Any], namespace: str
+) -> None:
+    cvss = _object(_scoped(document), "cvss")
+    for statement in (cvss["authority_scores"][-1], cvss["selected"]):
+        statement["publisher"]["namespace"] = namespace
+    validator.validate(document)
 
 
 @pytest.mark.parametrize("target", ["authority_scores", "selected"])
@@ -796,6 +822,25 @@ def test_a_challenge_with_no_eligible_base_stays_recorded_unapplied(
         pytest.param(
             lambda d: _object(d, "cvss")["challenge"].update(status="no_base"),
             id="an unregistered status",
+        ),
+        pytest.param(
+            lambda d: _object(d, "cvss")["authority_scores"].append(copy.deepcopy(NIST)),
+            id="waiting beside an eligible unscoped authority score",
+        ),
+        pytest.param(
+            lambda d: _object(d, "cvss").update(
+                score="7.5", vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
+            ),
+            id="waiting with the report's own scored vector",
+        ),
+        pytest.param(
+            lambda d: _object(d, "cvss").update(score="7.5"), id="waiting with a stale score"
+        ),
+        pytest.param(
+            lambda d: _object(d, "cvss").update(
+                vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
+            ),
+            id="waiting with the report's own vector",
         ),
     ],
 )
