@@ -1542,23 +1542,16 @@
           "format": "date-time",
           "description": "When that document's content was first fetched; null for the scanner's."
         },
-        "products": {
+        "product_scope": {
           "oneOf": [
             {
-              "type": "object",
-              "minProperties": 1,
-              "propertyNames": {
-                "minLength": 1
-              },
-              "additionalProperties": {
-                "$ref": "#/$defs/cvss_product"
-              }
+              "$ref": "#/$defs/cvss_product_scope"
             },
             {
               "type": "null"
             }
           ],
-          "description": "The products a vendor's CSAF/VEX score is for, keyed by the CSAF product id its document's `scores[].products` lists (a set: each id once); null when the statement isn't scoped to products (every other source's, a vendor's CVE-wide record, the scanner's)."
+          "description": "The products a vendor's CSAF/VEX score is for; null when the statement isn't scoped to products (every other source's, a vendor's CVE-wide record, the scanner's)."
         }
       },
       "required": [
@@ -1570,7 +1563,7 @@
         "scored_by",
         "document",
         "acquired_at",
-        "products"
+        "product_scope"
       ],
       "additionalProperties": false,
       "if": {
@@ -1584,15 +1577,47 @@
       },
       "then": {
         "properties": {
-          "products": {
+          "product_scope": {
             "type": "null"
           }
         }
       }
     },
+    "cvss_product_scope": {
+      "type": "object",
+      "description": "A vendor CSAF/VEX score's product scope as its document's product tree states it, each product once: the ids the score lists, and every product they name by id with its identifiers and the relationship that defines it.",
+      "properties": {
+        "scored": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The CSAF product ids the score lists (`scores[].products`), each a key of `products`."
+        },
+        "products": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/cvss_product"
+          },
+          "description": "Every product the scope names, keyed by CSAF product id: the scored ones and every product their relationships reference, down to the leaves, each once. That every scored id and reference is a key, and that relationships form no cycle, is Core's to keep (a schema can't compare them)."
+        }
+      },
+      "required": [
+        "scored",
+        "products"
+      ],
+      "additionalProperties": false
+    },
     "cvss_product": {
       "type": "object",
-      "description": "One product a vendor's CVSS score is for, as its CSAF/VEX product tree identifies it: its own identifiers and, for a relationship product, the relationship that defines it. Whether the product is a finding's component is Core's selection, never either end alone.",
+      "description": "One product of a vendor's CSAF/VEX product tree: its own identifiers and, for a relationship product, the relationship that defines it. Whether a scored product is a finding's component is Core's selection, never either end alone.",
       "properties": {
         "purl": {
           "$ref": "#/$defs/cvss_purl"
@@ -1609,7 +1634,7 @@
               "type": "null"
             }
           ],
-          "description": "The relationship that defines the product (`product_tree.relationships[]`); null when the product is a product-tree leaf."
+          "description": "The relationship that defines the product (`product_tree.relationships[]`); null for a product-tree leaf."
         }
       },
       "required": [
@@ -1621,7 +1646,7 @@
     },
     "cvss_product_relationship": {
       "type": "object",
-      "description": "A CSAF relationship: its category and both ends. An end defined by a relationship of its own carries it too, so the whole path to the identified products is kept (CSAF forbids cycles).",
+      "description": "A CSAF relationship: its category and the product id at each end, each a key of the scope's `products`.",
       "properties": {
         "category": {
           "type": "string",
@@ -1635,10 +1660,14 @@
           "description": "CSAF 2.0's relationship category, as the document states it."
         },
         "product_reference": {
-          "$ref": "#/$defs/cvss_product_reference"
+          "type": "string",
+          "minLength": 1,
+          "description": "The product id that is installed on, or a component of, the other (`product_reference`)."
         },
         "relates_to_product_reference": {
-          "$ref": "#/$defs/cvss_product_reference"
+          "type": "string",
+          "minLength": 1,
+          "description": "The product id it relates to (`relates_to_product_reference`)."
         }
       },
       "required": [
@@ -1673,41 +1702,6 @@
         "type": "string",
         "pattern": "\\s"
       }
-    },
-    "cvss_product_reference": {
-      "type": "object",
-      "description": "One end of a CSAF relationship: the product id it references, that product's identifiers, and the relationship that defines it when it is a relationship product.",
-      "properties": {
-        "product_id": {
-          "type": "string",
-          "minLength": 1,
-          "description": "The CSAF product id referenced."
-        },
-        "purl": {
-          "$ref": "#/$defs/cvss_purl"
-        },
-        "cpe": {
-          "$ref": "#/$defs/cvss_cpe"
-        },
-        "relationship": {
-          "oneOf": [
-            {
-              "$ref": "#/$defs/cvss_product_relationship"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The relationship that defines the product (`product_tree.relationships[]`); null when the product is a product-tree leaf."
-        }
-      },
-      "required": [
-        "product_id",
-        "purl",
-        "cpe",
-        "relationship"
-      ],
-      "additionalProperties": false
     },
     "selected_cvss": {
       "type": "object",
@@ -1775,23 +1769,16 @@
           "format": "date-time",
           "description": "When that document's content was first fetched; null for the scanner's."
         },
-        "products": {
+        "product_scope": {
           "oneOf": [
             {
-              "type": "object",
-              "minProperties": 1,
-              "propertyNames": {
-                "minLength": 1
-              },
-              "additionalProperties": {
-                "$ref": "#/$defs/cvss_product"
-              }
+              "$ref": "#/$defs/cvss_product_scope"
             },
             {
               "type": "null"
             }
           ],
-          "description": "The products a vendor's CSAF/VEX score is for, keyed by the CSAF product id its document's `scores[].products` lists (a set: each id once); null when the statement isn't scoped to products (every other source's, a vendor's CVE-wide record, the scanner's)."
+          "description": "The products a vendor's CSAF/VEX score is for; null when the statement isn't scoped to products (every other source's, a vendor's CVE-wide record, the scanner's)."
         },
         "reason": {
           "type": "string",
@@ -1810,7 +1797,7 @@
         "scored_by",
         "document",
         "acquired_at",
-        "products",
+        "product_scope",
         "reason"
       ],
       "additionalProperties": false,
@@ -1825,7 +1812,7 @@
       },
       "then": {
         "properties": {
-          "products": {
+          "product_scope": {
             "type": "null"
           }
         }

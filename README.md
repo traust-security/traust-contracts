@@ -499,20 +499,22 @@ The block is null when no occurrence reported the finding; a computed basis alwa
 severity it computed, and an effective severity never rides beside an unrated one. For an
 advisory-backed finding the block also carries every authority's kept statement
 (`authority_scores`: source, version, vector, score, band, scorer, document, when fetched, and
-the `products` a vendor's CSAF/VEX score is for), the one `selected` by traust-core's precedence
-(a vendor's score scoped to a product that is the finding's component; otherwise NIST, the
-GitHub-reviewed advisory, the CNA, an ADP, the vendor, then the scanner among the statements
-scoped to no product; 3.x before 4.0; `reason: precedence` either way), and `conflict` when two
-authorities' same-version 3.x bands differ. A score scoped only to other products is kept but
-never selected, and `selected` is null when no statement is eligible. `products` keys each
-scoped product by its CSAF product id, with the package URL and CPE its product tree gives it
-and, for a relationship product, the relationship's category and both ends with their ids and
-identifiers (an end that is itself a relationship product carries its relationship, so the whole
-path is kept); whether a scored product is the finding's component is Core's selection, never
-either end alone. Each identifier is null when the tree gives none; a CPE is checked as CSAF
-2.0 checks it (anchored at both ends) and a purl needs a name; neither takes whitespace, a
-trailing newline included. `products` is null for a statement scoped to no product, and always null for a source
-other than the vendor. A selected statement always has a score and band. A
+the `product_scope` a vendor's CSAF/VEX score is for), the one `selected` by traust-core's
+precedence (a vendor's score scoped to a product that is the finding's component; otherwise
+NIST, the GitHub-reviewed advisory, the CNA, an ADP, the vendor, then the scanner among the
+statements scoped to no product; 3.x before 4.0; `reason: precedence` either way), and
+`conflict` when two authorities' same-version 3.x bands differ. A score scoped only to other
+products is kept but never selected, and `selected` is null when no statement is eligible. A
+`product_scope` states the scope as the vendor's product tree does, each product once: `scored`,
+the product ids the score lists, and `products`, every product the scope names keyed by id
+(the scored ones and every product their relationships reference, down to the leaves), each
+with its package URL, CPE and the relationship (category and both ends' ids) that defines it.
+That every id resolves, and whether a scored product is the finding's component (never either
+end alone), are Core's. Each identifier is null when the tree gives none; a CPE is checked as
+CSAF 2.0 checks it (anchored at both ends) and a purl needs a name; neither takes whitespace, a
+trailing newline included. `product_scope` is null for a statement scoped to no product, and
+always null for a source other than the vendor.
+A selected statement always has a score and band. A
 basis of `authority` means the effective severity equals the selected statement's band, so it
 requires that statement (an authority's, never the scanner's) and at least one kept statement;
 that the selected one is among them is Core's to keep, since a schema can't compare the two. The
