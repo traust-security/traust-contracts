@@ -498,22 +498,27 @@ severity — `computed` (the vector's band; the score, never a word, labels what
 The block is null when no occurrence reported the finding; a computed basis always carries the
 severity it computed, and an effective severity never rides beside an unrated one. For an
 advisory-backed finding the block also carries every authority's kept statement
-(`authority_scores`: source, version, vector, score, band, scorer, document, when fetched, and
-the `product_scope` a vendor's CSAF/VEX score is for), the one `selected` by traust-core's
-precedence (a vendor's score scoped to a product that is the finding's component; otherwise
-NIST, the GitHub-reviewed advisory, the CNA, an ADP, the vendor, then the scanner among the
-statements scoped to no product; 3.x before 4.0; `reason: precedence` either way), and
-`conflict` when two authorities' same-version 3.x bands differ. A score scoped only to other
-products is kept but never selected, and `selected` is null when no statement is eligible. A
-`product_scope` states the scope as the vendor's product tree does, each product once: `scored`,
-the product ids the score lists, and `products`, every product the scope names keyed by id
-(the scored ones and every product their relationships reference, down to the leaves), each
-with its package URL, CPE and the relationship (category and both ends' ids) that defines it.
-That every id resolves, and whether a scored product is the finding's component (never either
-end alone), are Core's. Each identifier is null when the tree gives none; a CPE is checked as
-CSAF 2.0 checks it (anchored at both ends) and a purl needs a name; neither takes whitespace, a
-trailing newline included. `product_scope` is null for a statement scoped to no product, and
-always null for a source other than the vendor.
+(`authority_scores`: source, version, vector, score, band, scorer, document, when fetched, the
+vendor `publisher`, and the `product_scope` a vendor's CSAF/VEX score is for), the one `selected`
+by traust-core's precedence, and `conflict` when two authorities' same-version 3.x bands differ.
+Precedence (`reason: precedence` either way): a vendor's score scoped to a product that is the
+finding's component comes first; when the component matches several scored products, the score
+for the finding's platform (its image or product CPE) when traust-core knows it, otherwise the
+highest matching vendor score, never a lower one. Otherwise NIST, the GitHub-reviewed advisory,
+the CNA, an ADP, the vendor, then the scanner among the statements scoped to no product; 3.x
+before 4.0. A score scoped only to other products is kept but never selected, and `selected` is
+null when no statement is eligible. The `vendor` source is any publisher's own statement (its CVE
+record or CSAF/VEX document); `publisher` names it as CSAF's `document.publisher` does (`name`,
+and the `namespace` URL that identifies it), never null for the vendor and always null for every
+other source. A `product_scope` states the scope as the vendor's product tree does, each product
+once: `scored`, the product ids the score lists, and `products`, every product the scope names
+keyed by id (the scored ones and every product their relationships reference, down to the
+leaves), each with its package URL, CPE and the relationship (category and both ends' ids) that
+defines it. That every id resolves, and whether a scored product is the finding's component
+(never either end alone), are traust-core's. Each identifier is null when the tree gives none; a
+CPE is checked as CSAF 2.0 checks it (anchored at both ends) and a purl needs a name; neither
+takes whitespace, a trailing newline included. `product_scope` is null for a statement scoped to
+no product, and always null for a source other than the vendor.
 A selected statement always has a score and band. A
 basis of `authority` means the effective severity equals the selected statement's band, so it
 requires that statement (an authority's, never the scanner's) and at least one kept statement;
@@ -797,7 +802,11 @@ the score and band traust-core's calculator computes from that vector are what a
 trusts. traust-core refuses a decision carrying both a `severity` and a
 `challenged_cvss_vector` on every path that writes one: an assessment's proposal, a person's
 countersign through the service or REST, a restatement and its own re-application. A lowering
-still waits for a person's countersign before the finding counts at it.
+still waits for a person's countersign before the finding counts at it. When no eligible
+published Base remains (nothing selected: no source has a score, or every scored statement is
+scoped to other products), the finding view keeps an environmental challenge recorded with
+status `awaiting_base`: it is not applied, and the finding is unscored at the published level.
+When a Base returns, traust-core re-applies it and checks its direction again.
 
 ## PQC vendor claims
 

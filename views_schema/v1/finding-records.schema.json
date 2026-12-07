@@ -826,15 +826,35 @@
                 }
               },
               "cvss": {
-                "properties": {
-                  "selected": {
-                    "type": "object"
+                "if": {
+                  "properties": {
+                    "challenge": {
+                      "properties": {
+                        "status": {
+                          "const": "awaiting_base"
+                        }
+                      }
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "selected": {
+                      "type": "null"
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "selected": {
+                      "type": "object"
+                    }
                   }
                 }
               }
             }
           },
-          "description": "An environmental challenge is over an advisory's published Base vector: the finding names its advisory and the selected statement stays visible."
+          "description": "An environmental challenge is over an advisory's published Base vector: the finding names its advisory, and the selected statement stays visible; a challenge waiting for a Base (`awaiting_base`) is one with no statement selected."
         },
         {
           "if": {
@@ -1380,7 +1400,7 @@
               "type": "null"
             }
           ],
-          "description": "The statement selected by precedence; null when no statement is eligible: no source has a score, or every scored statement is scoped only to other products (`authority_scores` still keeps them)."
+          "description": "The statement selected by precedence; null when no statement is eligible: no source has a score, or every scored statement is scoped only to other products (`authority_scores` still keeps them). An environmental challenge then waits for a Base (`awaiting_base`)."
         },
         "conflict": {
           "type": "boolean",
@@ -1436,8 +1456,8 @@
         },
         "status": {
           "type": "string",
-          "enum": ["applied", "awaiting_signoff"],
-          "description": "`applied`: the effective severity follows it (a raise, or a countersigned lowering). `awaiting_signoff`: a lowering waiting for a person's countersign; the severity it would replace stands."
+          "enum": ["applied", "awaiting_signoff", "awaiting_base"],
+          "description": "`applied`: the effective severity follows it (a raise, or a countersigned lowering). `awaiting_signoff`: a lowering waiting for a person's countersign; the severity it would replace stands. `awaiting_base`: an environmental challenge kept recorded but not applied while no eligible published Base exists (nothing selected: no source has a score, or every scored statement is scoped to other products), so the finding is unscored at the published level; when a Base returns, Core re-applies it (D18) and checks its direction again (D17)."
         },
         "decision_id": {
           "type": "string",
@@ -1453,7 +1473,21 @@
         }
       },
       "required": ["vector", "score", "severity", "basis", "status", "decision_id", "dropped"],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "status": {
+            "const": "awaiting_base"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "basis": {
+            "const": "environmental"
+          }
+        }
+      }
     },
     "cvss_dropped_metric": {
       "type": "object",
@@ -1485,10 +1519,10 @@
             "ghsa",
             "cna",
             "adp",
-            "red-hat",
+            "vendor",
             "scanner"
           ],
-          "description": "Who stated it, in ranking order: NIST (NVD Primary), the GitHub-reviewed advisory, the CNA, an ADP, Red Hat, or the scanner that reported the finding."
+          "description": "Who stated it, in ranking order: NIST (NVD Primary), the GitHub-reviewed advisory, the CNA, an ADP, a vendor (its own CVE record or CSAF/VEX document, named in `publisher`), or the scanner that reported the finding."
         },
         "version": {
           "type": "string",
@@ -1532,7 +1566,7 @@
         "document": {
           "type": "string",
           "minLength": 1,
-          "description": "The kept document it was read from (`nvd:CVE-…`, `cve-list:CVE-…`, `osv:GHSA-…`, `rh-cve:CVE-…`, `csaf:CVE-…`), or the occurrence for the scanner's."
+          "description": "The kept document it was read from (`nvd:CVE-…`, `cve-list:CVE-…`, `osv:GHSA-…`, `csaf:CVE-…`, a vendor's CVE record), or the occurrence for the scanner's."
         },
         "acquired_at": {
           "type": [
@@ -1541,6 +1575,17 @@
           ],
           "format": "date-time",
           "description": "When that document's content was first fetched; null for the scanner's."
+        },
+        "publisher": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/cvss_publisher"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The vendor that published the statement, as CSAF's `document.publisher` names it; never null for a vendor's statement, always null for another source's."
         },
         "product_scope": {
           "oneOf": [
@@ -1563,25 +1608,60 @@
         "scored_by",
         "document",
         "acquired_at",
+        "publisher",
         "product_scope"
       ],
       "additionalProperties": false,
       "if": {
         "properties": {
           "source": {
-            "not": {
-              "const": "red-hat"
-            }
+            "const": "vendor"
           }
         }
       },
       "then": {
         "properties": {
+          "publisher": {
+            "type": "object"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "publisher": {
+            "type": "null"
+          },
           "product_scope": {
             "type": "null"
           }
         }
       }
+    },
+    "cvss_publisher": {
+      "type": "object",
+      "description": "A vendor that publishes CVSS statements, as CSAF 2.0's `document.publisher` names one: its name, and the namespace that identifies it.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The publisher's name (`document.publisher.name`)."
+        },
+        "namespace": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://\\S+$",
+          "not": {
+            "type": "string",
+            "pattern": "\\s"
+          },
+          "description": "The URL that identifies the publisher (`document.publisher.namespace`), the key vendor statements are compared by. The whitespace guard stops Python validators, where $ matches before a final newline, accepting a trailing newline."
+        }
+      },
+      "required": [
+        "name",
+        "namespace"
+      ],
+      "additionalProperties": false
     },
     "cvss_product_scope": {
       "type": "object",
@@ -1714,10 +1794,10 @@
             "ghsa",
             "cna",
             "adp",
-            "red-hat",
+            "vendor",
             "scanner"
           ],
-          "description": "Who stated it, in ranking order: NIST (NVD Primary), the GitHub-reviewed advisory, the CNA, an ADP, Red Hat, or the scanner that reported the finding."
+          "description": "Who stated it, in ranking order: NIST (NVD Primary), the GitHub-reviewed advisory, the CNA, an ADP, a vendor (its own CVE record or CSAF/VEX document, named in `publisher`), or the scanner that reported the finding."
         },
         "version": {
           "type": "string",
@@ -1759,7 +1839,7 @@
         "document": {
           "type": "string",
           "minLength": 1,
-          "description": "The kept document it was read from (`nvd:CVE-…`, `cve-list:CVE-…`, `osv:GHSA-…`, `rh-cve:CVE-…`, `csaf:CVE-…`), or the occurrence for the scanner's."
+          "description": "The kept document it was read from (`nvd:CVE-…`, `cve-list:CVE-…`, `osv:GHSA-…`, `csaf:CVE-…`, a vendor's CVE record), or the occurrence for the scanner's."
         },
         "acquired_at": {
           "type": [
@@ -1768,6 +1848,17 @@
           ],
           "format": "date-time",
           "description": "When that document's content was first fetched; null for the scanner's."
+        },
+        "publisher": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/cvss_publisher"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The vendor that published the statement, as CSAF's `document.publisher` names it; never null for a vendor's statement, always null for another source's."
         },
         "product_scope": {
           "oneOf": [
@@ -1785,7 +1876,7 @@
           "enum": [
             "precedence"
           ],
-          "description": "Why it was selected: `precedence`, a vendor's score scoped to a product that is the finding's component, else the first source in ranking order with a 3.x score (a 4.0 score only when no source has 3.x) among the statements scoped to no product. A score scoped only to other products is kept in `authority_scores` but never selected."
+          "description": "Why it was selected: `precedence`. A vendor's score scoped to a product that is the finding's component comes first; when the component matches several scored products, the score for the finding's platform (its image or product CPE) when Core knows it, otherwise the highest matching vendor score, never a lower one. Otherwise the first source in ranking order with a 3.x score (a 4.0 score only when no source has 3.x) among the statements scoped to no product. A score scoped only to other products is kept in `authority_scores` but never selected."
         }
       },
       "required": [
@@ -1797,6 +1888,7 @@
         "scored_by",
         "document",
         "acquired_at",
+        "publisher",
         "product_scope",
         "reason"
       ],
@@ -1804,14 +1896,22 @@
       "if": {
         "properties": {
           "source": {
-            "not": {
-              "const": "red-hat"
-            }
+            "const": "vendor"
           }
         }
       },
       "then": {
         "properties": {
+          "publisher": {
+            "type": "object"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "publisher": {
+            "type": "null"
+          },
           "product_scope": {
             "type": "null"
           }

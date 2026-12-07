@@ -346,6 +346,7 @@ NIST = {
     "scored_by": "nvd@nist.gov",
     "document": "nvd:CVE-2026-0001",
     "acquired_at": AT,
+    "publisher": None,
     "product_scope": None,
 }
 
@@ -451,12 +452,13 @@ def _related(category: str, product: str, relates_to: str) -> dict[str, Any]:
 
 SCOPED = {
     **NIST,
-    "source": "red-hat",
+    "source": "vendor",
     "vector": "CVSS:3.1/AV:N/AC:H/PR:H/UI:N/S:U/C:L/I:L/A:L",
     "score": "4.1",
     "band": "medium",
     "scored_by": "example-vendor",
     "document": "csaf:CVE-2026-0001",
+    "publisher": {"name": "Example Vendor Product Security", "namespace": "https://vendor.example"},
     "product_scope": {
         "scored": [WIDGET, SUITE],
         "products": {
@@ -612,6 +614,45 @@ def test_a_product_scope_out_of_contract_is_rejected(
         validator.validate(document)
 
 
+@pytest.mark.parametrize("target", ["authority_scores", "selected"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(lambda s: s.update(source="red-hat"), id="a vendor named in the source"),
+        pytest.param(lambda s: s.update(publisher=None), id="a vendor with no publisher"),
+        pytest.param(lambda s: s.pop("publisher"), id="no publisher field"),
+        pytest.param(lambda s: s["publisher"].pop("namespace"), id="a publisher with no namespace"),
+        pytest.param(lambda s: s["publisher"].update(name=""), id="a publisher with no name"),
+        pytest.param(
+            lambda s: s["publisher"].update(namespace="vendor.example"), id="a namespace not a URL"
+        ),
+        pytest.param(
+            lambda s: s["publisher"].update(namespace="https://vendor.example\n"),
+            id="a namespace with a trailing newline",
+        ),
+        pytest.param(lambda s: s["publisher"].update(category="vendor"), id="an unknown field"),
+    ],
+)
+def test_a_vendor_statement_names_its_publisher(
+    validator: Draft202012Validator, document: dict[str, Any], target: str, change: Any
+) -> None:
+    cvss = _object(_scoped(document), "cvss")
+    change(cvss["selected"] if target == "selected" else cvss["authority_scores"][-1])
+    with pytest.raises(ValidationError):
+        validator.validate(document)
+
+
+@pytest.mark.parametrize("target", ["authority_scores", "selected"])
+def test_only_a_vendor_statement_names_a_publisher(
+    validator: Draft202012Validator, document: dict[str, Any], target: str
+) -> None:
+    cvss = _object(_authority(document), "cvss")
+    statement = cvss["selected"] if target == "selected" else cvss["authority_scores"][0]
+    statement["publisher"] = copy.deepcopy(SCOPED["publisher"])
+    with pytest.raises(ValidationError):
+        validator.validate(document)
+
+
 def _local_references(node: Any) -> list[str]:
     if isinstance(node, list):
         return [ref for item in node for ref in _local_references(item)]
@@ -711,6 +752,75 @@ def _challenged(document: dict[str, Any], status: str = "applied") -> dict[str, 
         cvss["basis"] = "environmental"
         _object(document, "finding_view")["effective_severity"] = "high"
     return document
+
+
+def _base_lost(document: dict[str, Any]) -> dict[str, Any]:
+    """The challenged example after its Base became ineligible: the only scored statement is a
+    vendor's for other products, so nothing is selected, the finding is unscored at the
+    published level, and the challenge stays recorded, waiting for a Base."""
+    _challenged(document, status="awaiting_base")
+    cvss = _object(document, "cvss")
+    cvss.update(
+        score=None,
+        vector=None,
+        severity=None,
+        basis="unrated",
+        authority_scores=[copy.deepcopy(SCOPED)],
+        selected=None,
+    )
+    _object(document, "finding_view")["effective_severity"] = None
+    return document
+
+
+def test_a_challenge_with_no_eligible_base_stays_recorded_unapplied(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    validator.validate(_base_lost(document))
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(
+            lambda d: _object(d, "cvss").update(selected={**NIST, "reason": "precedence"}),
+            id="waiting for a Base beside a selected one",
+        ),
+        pytest.param(
+            lambda d: _object(d, "cvss").update(basis="environmental"),
+            id="applied while waiting for a Base",
+        ),
+        pytest.param(
+            lambda d: _object(d, "cvss")["challenge"].update(status="applied"),
+            id="applied with no Base",
+        ),
+        pytest.param(
+            lambda d: _object(d, "cvss")["challenge"].update(status="no_base"),
+            id="an unregistered status",
+        ),
+    ],
+)
+def test_a_challenge_waiting_for_a_base_out_of_contract_is_rejected(
+    validator: Draft202012Validator, document: dict[str, Any], change: Any
+) -> None:
+    change(_base_lost(document))
+    with pytest.raises(ValidationError):
+        validator.validate(document)
+
+
+def test_a_corrected_base_never_waits_for_a_published_base(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    """A finding with no advisory has no published Base to wait for: its corrected Base is
+    applied or awaiting countersign, never `awaiting_base`."""
+    _base_lost(document)
+    _object(document, "finding_view")["finding"]["advisory_id"] = None
+    cvss = _object(document, "cvss")
+    cvss.update(authority_scores=[])
+    cvss["challenge"].update(basis="corrected_base", status="awaiting_signoff")
+    validator.validate(document)
+    cvss["challenge"]["status"] = "awaiting_base"
+    with pytest.raises(ValidationError):
+        validator.validate(document)
 
 
 def test_an_applied_challenge_sets_the_effective_severity_and_keeps_the_authority(
