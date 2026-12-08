@@ -495,6 +495,33 @@ def test_the_finding_touch_covers_its_package_but_not_its_stamped_answer(
         assert updated_at() != stamped, column
 
 
+def test_0009_is_additive_so_an_unattended_upgrade_applies_it() -> None:
+    """Core applies a pending script declaring destructive work only when an operator
+    acknowledges it; 0009 declares none, so a rollout's seed job opens the store."""
+    for dialect in ("sqlite", "postgres"):
+        pending = migrations.pending_upgrades(dialect, {})
+        [script] = [u for u in pending if u.name == "0009_finding_package"]
+        assert script.destructive is None, dialect
+
+
+def test_a_package_delete_reads_its_findings_through_an_index(
+    store: tuple[Any, str, type[Exception]],
+) -> None:
+    conn, dialect, _ = store
+    migrations.run_upgrades(conn, dialect)
+    if dialect == "sqlite":
+        rows = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_finding_package'"
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT indexdef FROM pg_indexes WHERE schemaname = 'traust'"
+            " AND indexname = 'idx_finding_package'"
+        ).fetchall()
+    [(definition,)] = rows
+    assert "package_id" in definition and "IS NOT NULL" in definition
+
+
 def test_a_failed_bootstrap_still_drops_the_test_database(
     postgres_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

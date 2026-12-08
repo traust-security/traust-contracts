@@ -240,6 +240,21 @@ two findings for one advisory: the fork's fix is a change to the copy, the impor
 bump. A package URL and the fork marker need a package; existing rows record no package and
 are not forks, since their identity was minted as an import.
 
+- **A fork names its upstream.** With `fork: true` the block requires `ecosystem` and a
+  nonblank `module`, the package the finding is recorded against.
+- **A fork is never `not_imported`.** The code is in the repository whatever the dependency
+  graph says, so a `not_affected` entry may eliminate a fork by an out-of-range row or a vendor
+  reference for the copy, never as `not_imported`.
+- **Consumers keep a fork and an import apart.** A consumer that collapses findings by advisory,
+  ecosystem, module and installed version (triage's dedupe) adds `fork` to that key.
+- **The upgrade is additive.** `0009` declares no destructive work, so an unattended upgrade
+  applies it. A second trigger, `finding_touch_package`, stamps `updated_at` when one of the
+  three columns is set, beside `finding_touch`. `idx_finding_package` serves a package's
+  findings, a package delete's RESTRICT check included.
+- **Rollout.** A consumer that validates reports against an embedded copy of this schema
+  (source-code-intelligence, through the SDK) rejects `dependency.fork` until it carries this
+  revision. Its pin is live before any producer emits the field.
+
 ## Attempt-scoped external references
 
 `finding_external_ref.assessment_id` optionally attributes an external link to one

@@ -96,6 +96,28 @@
     "not_affected_entry": {
       "type": "object",
       "additionalProperties": false,
+      "not": {
+        "description": "A fork is code kept in the repository, so a dependency graph without it never eliminates it: never not_imported.",
+        "required": [
+          "dependency"
+        ],
+        "properties": {
+          "dependency": {
+            "required": [
+              "fork",
+              "classification"
+            ],
+            "properties": {
+              "fork": {
+                "const": true
+              },
+              "classification": {
+                "const": "not_imported"
+              }
+            }
+          }
+        }
+      },
       "anyOf": [
         {
           "description": "Impact-analysis: out of range or not in the dependency graph.",

@@ -122,6 +122,28 @@
     "not_affected_entry": {
       "type": "object",
       "additionalProperties": false,
+      "not": {
+        "description": "A fork is code kept in the repository, so a dependency graph without it never eliminates it: never not_imported.",
+        "required": [
+          "dependency"
+        ],
+        "properties": {
+          "dependency": {
+            "required": [
+              "fork",
+              "classification"
+            ],
+            "properties": {
+              "fork": {
+                "const": true
+              },
+              "classification": {
+                "const": "not_imported"
+              }
+            }
+          }
+        }
+      },
       "anyOf": [
         {
           "description": "Impact-analysis: out of range or not in the dependency graph.",
@@ -985,6 +1007,27 @@
             "advisory",
             "module"
           ],
+          "if": {
+            "properties": {
+              "fork": {
+                "const": true
+              }
+            },
+            "required": [
+              "fork"
+            ]
+          },
+          "then": {
+            "description": "A fork names the upstream it was copied from, the package traust-core records the finding against.",
+            "required": [
+              "ecosystem"
+            ],
+            "properties": {
+              "module": {
+                "pattern": "\\S"
+              }
+            }
+          },
           "properties": {
             "advisory": {
               "type": "string",
@@ -1019,7 +1062,7 @@
             },
             "fork": {
               "type": "boolean",
-              "description": "True when the dependency is forked or vendored code kept in the repository, not an imported package: `module` and `ecosystem` name the upstream it was copied from, and the fix is a change to the copy, not a version bump. A fork and an import of one package hit by one advisory are two findings, so traust-core's finding identity includes the marker and its prepared triage items carry it. Absent or false: an imported package. Set by the producer that files the match (secure-code-audit's fork advisory-lag findings)."
+              "description": "True when the dependency is forked or vendored code kept in the repository, not an imported package: `module` and `ecosystem` name the upstream it was copied from, and the fix is a change to the copy, not a version bump. A fork and an import of one package hit by one advisory are two findings, so traust-core's finding identity includes the marker and its prepared triage items carry it. Absent or false: an imported package. A consumer that collapses findings by advisory, ecosystem, module and installed version adds the marker to that key. A fork names its upstream (`ecosystem` and a nonblank `module`) and is never eliminated as `not_imported`. Set by the producer that files the match (secure-code-audit's fork advisory-lag findings)."
             },
             "vulnerable_range": {
               "type": "string"

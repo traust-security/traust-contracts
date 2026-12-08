@@ -17,6 +17,7 @@ from test_vuln_findings_advisory_fields import _errors as scan_errors
 
 from traust_contracts.v1.models.adapter import AdapterResult
 from traust_contracts.v1.models.finding import DependencyProvenance, Finding
+from traust_contracts.v1.models.report import NotAffectedEntry
 from traust_contracts.v1.models.scan_result import ScanResult
 
 # A fictional repository that forks `example-lib` (the fork lags the upstream fix).
@@ -118,3 +119,71 @@ def test_an_adapter_finding_carries_the_marker() -> None:
     restored = AdapterResult.from_dict(document).to_dict()
     assert restored["findings"][0]["dependency"]["fork"] is True
     validator.validate(restored)
+
+
+# A fork names the upstream it was copied from, so intake can record its package.
+@pytest.mark.parametrize(
+    "dependency",
+    [
+        {k: v for k, v in FORKED.items() if k != "ecosystem"},
+        {**FORKED, "module": ""},
+        {**FORKED, "module": "  "},
+    ],
+    ids=["no-ecosystem", "empty-module", "blank-module"],
+)
+def test_a_fork_without_its_upstream_package_is_refused(dependency: dict) -> None:
+    assert not REPORT_FINDING.is_valid({**_finding(), "dependency": dependency})
+    assert scan_errors(_scan_document(dependency)), dependency
+
+
+@pytest.mark.parametrize("fork", [False, None])
+def test_an_import_keeps_its_optional_ecosystem(fork: bool | None) -> None:
+    dependency = {"advisory": "CVE-2026-0101", "module": "example-lib"}
+    if fork is not None:
+        dependency["fork"] = fork
+    REPORT_FINDING.validate({**_finding(), "dependency": dependency})
+    assert scan_errors(_scan_document(dependency)) == []
+
+
+def _not_affected(classification: str, **extra: object) -> dict:
+    return {
+        "dependency": {
+            **FORKED,
+            "classification": classification,
+            "impact_artifact": "example-impact.json",
+            "evidence_level": "manifest",
+        },
+        "rationale": "The impact row settles the match.",
+        **extra,
+    }
+
+
+def _not_affected_errors(entry: dict) -> tuple[bool, bool]:
+    report = json.loads(sample("report")[0])
+    report["not_affected"] = [entry]
+    scan = json.loads(sample("vuln-findings")[0])
+    scan["not_affected"] = [entry]
+    return _canonical_write_validator("report").is_valid(report), not scan_errors(scan)
+
+
+@pytest.mark.parametrize("reference", [None, "EXAMPLE-VEX-0001"])
+def test_a_fork_is_never_eliminated_as_not_imported(reference: str | None) -> None:
+    """Code kept in the repository is in it whatever the dependency graph says."""
+    extra = {} if reference is None else {"reference": reference}
+    entry = _not_affected("not_imported", **extra)
+    assert _not_affected_errors(entry) == (False, False)
+    with pytest.raises(ValidationError, match="fork"):
+        NotAffectedEntry.model_validate(entry)
+
+
+def test_a_fork_is_eliminated_by_an_out_of_range_row() -> None:
+    entry = _not_affected("version_not_in_range")
+    assert _not_affected_errors(entry) == (True, True)
+    NotAffectedEntry.model_validate(entry)
+
+
+def test_an_import_is_still_eliminated_as_not_imported() -> None:
+    entry = _not_affected("not_imported")
+    entry["dependency"].pop("fork")
+    assert _not_affected_errors(entry) == (True, True)
+    NotAffectedEntry.model_validate(entry)

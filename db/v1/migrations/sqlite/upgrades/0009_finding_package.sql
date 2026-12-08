@@ -9,9 +9,9 @@
 -- import of one package hit by one advisory in one repository are two findings: their
 -- fixes differ. A package URL and the fork marker need a package. Existing rows record no
 -- package and are not forks (their identity was minted as an import); core's data channel
--- records the package of those whose report states one.
--- destructive: recreate finding_touch so the package, URL and fork marker stamp updated_at.
--- They are the finding's own record, as its other own columns are.
+-- records the package of those whose report states one. Additive only, so an unattended
+-- upgrade applies it: the three columns are the finding's own record, and a second touch
+-- trigger stamps updated_at when one is set, beside finding_touch for its other own columns.
 ALTER TABLE finding
     ADD COLUMN package_id TEXT REFERENCES package(id) ON DELETE RESTRICT;
 
@@ -23,10 +23,13 @@ ALTER TABLE finding
         fork IN (0, 1) AND (fork = 0 OR package_id IS NOT NULL)
     );
 
-DROP TRIGGER IF EXISTS finding_touch;
+-- A package's findings (a package delete's RESTRICT check, the findings a package reaches).
+CREATE INDEX IF NOT EXISTS idx_finding_package
+    ON finding (package_id)
+    WHERE package_id IS NOT NULL;
 
-CREATE TRIGGER finding_touch
-AFTER UPDATE OF repository_id, advisory_id, advisory_match, fingerprint_algo, fingerprint, kind, title, package_id, purl, fork ON finding FOR EACH ROW
+CREATE TRIGGER IF NOT EXISTS finding_touch_package
+AFTER UPDATE OF package_id, purl, fork ON finding FOR EACH ROW
 WHEN NEW.updated_at IS OLD.updated_at BEGIN
   UPDATE finding SET updated_at = (strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE id = NEW.id;
 END;
