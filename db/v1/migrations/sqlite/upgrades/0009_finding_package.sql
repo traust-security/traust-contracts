@@ -10,8 +10,8 @@
 -- fixes differ. A package URL and the fork marker need a package. Existing rows record no
 -- package and are not forks (their identity was minted as an import); core's data channel
 -- records the package of those whose report states one. Additive only, so an unattended
--- upgrade applies it: the three columns are the finding's own record, and a second touch
--- trigger stamps updated_at when one is set, beside finding_touch for its other own columns.
+-- upgrade applies it. The columns are set at insert; finding_touch doesn't watch them, so a
+-- writer that sets them on an existing row stamps updated_at in the same statement.
 ALTER TABLE finding
     ADD COLUMN package_id TEXT REFERENCES package(id) ON DELETE RESTRICT;
 
@@ -27,9 +27,3 @@ ALTER TABLE finding
 CREATE INDEX IF NOT EXISTS idx_finding_package
     ON finding (package_id)
     WHERE package_id IS NOT NULL;
-
-CREATE TRIGGER IF NOT EXISTS finding_touch_package
-AFTER UPDATE OF package_id, purl, fork ON finding FOR EACH ROW
-WHEN NEW.updated_at IS OLD.updated_at BEGIN
-  UPDATE finding SET updated_at = (strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE id = NEW.id;
-END;

@@ -248,9 +248,10 @@ are not forks, since their identity was minted as an import.
 - **Consumers keep a fork and an import apart.** A consumer that collapses findings by advisory,
   ecosystem, module and installed version (triage's dedupe) adds `fork` to that key.
 - **The upgrade is additive.** `0009` declares no destructive work, so an unattended upgrade
-  applies it. A second trigger, `finding_touch_package`, stamps `updated_at` when one of the
-  three columns is set, beside `finding_touch`. `idx_finding_package` serves a package's
-  findings, a package delete's RESTRICT check included.
+  applies it. The columns are set at insert and no trigger watches them: a writer that sets
+  them on an existing row (a backfill) stamps `updated_at` in the same statement.
+  `idx_finding_package` serves a package's findings, a package delete's RESTRICT check
+  included.
 - **Rollout.** A consumer that validates reports against an embedded copy of this schema
   (source-code-intelligence, through the SDK) rejects `dependency.fork` until it carries this
   revision. Its pin is live before any producer emits the field.

@@ -455,11 +455,12 @@ def test_a_fork_and_an_import_of_one_package_are_two_findings_naming_it(
         refused(insert.format("2"), (repo, advisory, "k6", package, None))
 
 
-def test_the_finding_touch_covers_its_package_but_not_its_stamped_answer(
+def test_a_package_backfill_writes_the_row_once_and_keeps_the_writers_stamp(
     store: tuple[Any, str, type[Exception]],
 ) -> None:
-    """The package, URL and fork marker are the finding's own record, so setting one touches
-    updated_at; a stamped current answer still doesn't."""
+    """The package, URL and fork marker are set at insert; no touch trigger watches them, so
+    a writer setting them on an existing row (a backfill) stamps updated_at itself, in the
+    same statement, and no trigger writes the row again."""
     conn, dialect, _ = store
     n = _names(dialect)
     migrations.run_upgrades(conn, dialect)
@@ -480,19 +481,34 @@ def test_the_finding_touch_covers_its_package_but_not_its_stamped_answer(
     def updated_at() -> str:
         return str(conn.execute(f"SELECT updated_at FROM {n['finding']}").fetchone()[0])
 
+    if dialect == "sqlite":
+        triggers = {
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'finding'"
+            )
+        }
+    else:
+        triggers = {
+            row[0]
+            for row in conn.execute(
+                "SELECT tgname FROM pg_trigger"
+                " WHERE tgrelid = 'traust.finding'::regclass AND NOT tgisinternal"
+            )
+        }
+    assert triggers == {"finding_touch"}
     stamped = updated_at()
-    conn.execute(f"UPDATE {n['finding']} SET current_state = 'resolved'")
-    assert updated_at() == stamped
-    for column, value in (
-        ("package_id", package),
-        ("purl", "pkg:npm/example-lib"),
-        ("fork", True if dialect == "postgres" else 1),
-    ):
-        # updated_at is not an own column the touch watches, so the reset stands
-        conn.execute(f"UPDATE {n['finding']} SET updated_at = '2026-01-01T00:00:00Z'")
-        assert updated_at() == stamped
-        conn.execute(f"UPDATE {n['finding']} SET {column} = {mark}", (value,))
-        assert updated_at() != stamped, column
+    fork = True if dialect == "postgres" else 1
+    conn.execute(
+        f"UPDATE {n['finding']} SET package_id = {mark}, purl = {mark}, fork = {mark}",
+        (package, "pkg:npm/example-lib", fork),
+    )
+    assert updated_at() == stamped  # no trigger stamped it: the writer owns the stamp
+    conn.execute(
+        f"UPDATE {n['finding']} SET purl = {mark}, updated_at = '2026-02-01T00:00:00Z'",
+        ("pkg:npm/example-lib?arch=noarch",),
+    )
+    assert updated_at().startswith("2026-02-01")
 
 
 def test_0009_is_additive_so_an_unattended_upgrade_applies_it() -> None:

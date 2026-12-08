@@ -10,8 +10,8 @@
 -- fixes differ. A package URL and the fork marker need a package. Existing rows record no
 -- package and are not forks (their identity was minted as an import); core's data channel
 -- records the package of those whose report states one. Additive only, so an unattended
--- upgrade applies it: the three columns are the finding's own record, and a second touch
--- trigger stamps updated_at when one is set, beside finding_touch for its other own columns.
+-- upgrade applies it. The columns are set at insert; finding_touch doesn't watch them, so a
+-- writer that sets them on an existing row stamps updated_at in the same statement.
 ALTER TABLE traust.finding
     ADD COLUMN package_id UUID REFERENCES traust.package(id) ON DELETE RESTRICT,
     ADD COLUMN purl TEXT CHECK (purl <> ''),
@@ -24,7 +24,3 @@ ALTER TABLE traust.finding
 CREATE INDEX IF NOT EXISTS idx_finding_package
     ON traust.finding (package_id)
     WHERE package_id IS NOT NULL;
-
-CREATE TRIGGER finding_touch_package
-BEFORE UPDATE OF package_id, purl, fork ON traust.finding
-FOR EACH ROW EXECUTE FUNCTION traust.touch_updated_at();

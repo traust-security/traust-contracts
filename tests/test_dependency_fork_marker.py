@@ -10,6 +10,7 @@ import json
 
 import pytest
 from pydantic import ValidationError
+from pydantic_core import PydanticSerializationError
 from storage_samples import sample
 from test_classifier_compatibility import _definition_validator, _finding
 from test_contracts import SCHEMA_DIR, _canonical_write_validator
@@ -17,7 +18,7 @@ from test_vuln_findings_advisory_fields import _errors as scan_errors
 
 from traust_contracts.v1.models.adapter import AdapterResult
 from traust_contracts.v1.models.finding import DependencyProvenance, Finding
-from traust_contracts.v1.models.report import NotAffectedEntry
+from traust_contracts.v1.models.report import NotAffectedEntry, Report
 from traust_contracts.v1.models.scan_result import ScanResult
 
 # A fictional repository that forks `example-lib` (the fork lags the upstream fix).
@@ -187,3 +188,28 @@ def test_an_import_is_still_eliminated_as_not_imported() -> None:
     entry["dependency"].pop("fork")
     assert _not_affected_errors(entry) == (True, True)
     NotAffectedEntry.model_validate(entry)
+
+
+def test_a_nested_edit_never_serializes_a_fork_as_not_imported() -> None:
+    """The parent's rule binds at dump, so an edit to the nested block that the parent
+    validator never sees still can't produce an entry the artifact schema refuses."""
+    entry = NotAffectedEntry.model_validate(_not_affected("version_not_in_range"))
+    entry.dependency.classification = "not_imported"
+    with pytest.raises(PydanticSerializationError, match="fork"):
+        entry.to_dict()
+    report = Report.model_validate(
+        {**json.loads(sample("report")[0]), "not_affected": [_not_affected("version_not_in_range")]}
+    )
+    report.not_affected[0].dependency.classification = "not_imported"
+    with pytest.raises(PydanticSerializationError, match="fork"):
+        report.to_dict()
+
+
+def test_a_replaced_dependency_never_serializes_a_fork_as_not_imported() -> None:
+    entry = NotAffectedEntry.model_validate(_not_affected("version_not_in_range"))
+    bad = DependencyProvenance.model_validate(_not_affected("not_imported")["dependency"])
+    with pytest.raises(ValidationError, match="fork"):
+        entry.dependency = bad
+    if entry.dependency is bad:  # an after validator can't roll the assignment back
+        with pytest.raises(PydanticSerializationError, match="fork"):
+            entry.to_dict()
