@@ -31,4 +31,6 @@ BEFORE DELETE ON traust.artifact
 FOR EACH ROW EXECUTE FUNCTION traust.reject_mutation();
 
 ALTER TABLE traust.artifact
-    ADD COLUMN role TEXT CHECK (role IS NULL OR role IN ('baseline', 'cumulative'));
+    ADD COLUMN role TEXT CHECK (
+        role IS NULL OR (kind = 'report' AND role IN ('baseline', 'cumulative'))
+    );
