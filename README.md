@@ -256,6 +256,28 @@ are not forks, since their identity was minted as an import.
   (source-code-intelligence, through the SDK) rejects `dependency.fork` until it carries this
   revision. Its pin is live before any producer emits the field.
 
+## A report row's finding
+
+traust-core's intake records, for each row of a report it admits, the finding it admitted the
+row as (upgrade `0011_report_row_binding`): `report_row_binding`, keyed by the report's
+`artifact_id` and the row's `ordinal`, its position in the report's `findings` array from 0.
+Rows sharing a label are separate rows. A row a re-audit holds for its rebaseline review is
+pending: `review_item_id` names that review and `finding_id` stays NULL until settling admits
+the row, as the recorded finding or as a new one.
+
+- **Read, never rebuilt.** A retained report's rows (the finding page's report row and
+  remediation, the `intake_bindings` doors, prepared triage items) take each row's finding from
+  this table. Rebuilding a row's identity from the current advisory links can bind it to another
+  row's finding after a multi-step feed change, such as an alias added and then a rename.
+- **Bound once.** Every column is fixed at insert, except that a held row's `finding_id` is set
+  once, from NULL. A bound row is never moved, rebound or deleted. The guard is an append-only
+  trigger with that one carve-out, in both dialects (SQLite also refuses `INSERT OR REPLACE`).
+- **Bound or held.** A row names its finding or its review, and may name both once settled.
+- **Older reports.** A report recorded before `0011` has no rows. Core reads it as it did before,
+  and nothing is backfilled.
+- **The upgrade is additive.** `0011` creates the table, its two partial indexes (a finding's
+  rows, a review's held rows) and its guards, and declares no destructive work.
+
 ## Attempt-scoped external references
 
 `finding_external_ref.assessment_id` optionally attributes an external link to one

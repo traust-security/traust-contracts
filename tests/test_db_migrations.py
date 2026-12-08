@@ -35,6 +35,7 @@ SHIPPED = [
     "0008_finding_current_cvss_score",
     "0009_artifact_role",
     "0010_finding_package",
+    "0011_report_row_binding",
 ]
 # the next script after the shipped channel
 FUTURE = f"{len(SHIPPED) + 1:04d}_add_note"
@@ -404,6 +405,9 @@ def _names(dialect: str) -> dict[str, str]:
             "repository": "repository",
             "package": "package",
             "advisory": "advisory",
+            "artifact": "artifact",
+            "review_item": "review_item",
+            "report_row_binding": "report_row_binding",
             "mark": "?",
             "true": "1",
             "false": "0",
@@ -413,6 +417,9 @@ def _names(dialect: str) -> dict[str, str]:
         "repository": "traust.repository",
         "package": "traust.package",
         "advisory": "traust.advisory",
+        "artifact": "traust.artifact",
+        "review_item": "traust.review_item",
+        "report_row_binding": "traust.report_row_binding",
         "mark": "%s",
         "true": "TRUE",
         "false": "FALSE",
@@ -578,6 +585,163 @@ def test_a_package_delete_reads_its_findings_through_an_index(
         ).fetchall()
     [(definition,)] = rows
     assert "package_id" in definition and "IS NOT NULL" in definition
+
+
+def _report_store(conn: Any, n: dict[str, str]) -> tuple[Any, Any, Any, Any]:
+    """A repository's report artifact, two findings and a rebaseline review on the first."""
+    mark = n["mark"]
+    conn.execute(
+        f"INSERT INTO {n['repository']} (url, public) VALUES ({mark}, {n['true']})",
+        ("https://example.com/r1",),
+    )
+    repo = conn.execute(f"SELECT id FROM {n['repository']}").fetchone()[0]
+    for fingerprint in ("a1", "a2"):
+        conn.execute(
+            f"INSERT INTO {n['finding']} (repository_id, fingerprint_algo, fingerprint, title)"
+            f" VALUES ({mark}, 'sha256', {mark}, 't')",
+            (repo, fingerprint),
+        )
+    first, second = (
+        row[0]
+        for row in conn.execute(f"SELECT id FROM {n['finding']} ORDER BY fingerprint").fetchall()
+    )
+    conn.execute(
+        f"INSERT INTO {n['artifact']} (digest, kind, uri) VALUES ({mark}, 'report', 'file:///r')",
+        ("b" * 64,),
+    )
+    artifact = conn.execute(f"SELECT id FROM {n['artifact']}").fetchone()[0]
+    conn.execute(
+        f"INSERT INTO {n['review_item']} (finding_id, reason, status)"
+        f" VALUES ({mark}, 'rebaseline_mapping', 'pending')",
+        (first,),
+    )
+    review = conn.execute(f"SELECT id FROM {n['review_item']}").fetchone()[0]
+    return artifact, first, second, review
+
+
+def test_an_existing_report_keeps_its_row_and_has_no_bindings_until_core_records_them(
+    store: tuple[Any, str, type[Exception]], tmp_path: Path
+) -> None:
+    """0011 on a store that already holds a report: its artifact and findings survive
+    unchanged, and its rows have no binding (core reads a report recorded before as it did)."""
+    conn, dialect, _ = store
+    n = _names(dialect)
+    upgrades, script = _through(conn, dialect, tmp_path, "0011_report_row_binding")
+    _report_store(conn, n)
+    before = {
+        table: conn.execute(f"SELECT * FROM {n[table]}").fetchall()
+        for table in ("artifact", "finding", "review_item")
+    }
+
+    (upgrades / script.name).write_bytes(script.read_bytes())
+    applied = migrations.run_upgrades(conn, dialect, root=tmp_path)
+
+    assert [u.name for u in applied] == ["0011_report_row_binding"]
+    for table, rows in before.items():
+        assert conn.execute(f"SELECT * FROM {n[table]}").fetchall() == rows, table
+    assert conn.execute(f"SELECT count(*) FROM {n['report_row_binding']}").fetchone()[0] == 0
+
+
+def test_a_report_row_is_bound_once_and_a_held_row_once_settled(
+    store: tuple[Any, str, type[Exception]],
+) -> None:
+    """Each row of a report (its artifact and position) names the finding intake admitted it
+    as, or the rebaseline review holding it. The one change a row takes is a held row's
+    finding, set once: no row moves to another finding, position, report or review, none
+    is deleted, and two rows sharing a position are refused."""
+    conn, dialect, error = store
+    n = _names(dialect)
+    migrations.run_upgrades(conn, dialect)
+    mark, table = n["mark"], n["report_row_binding"]
+    artifact, first, second, review = _report_store(conn, n)
+    insert = (
+        f"INSERT INTO {table} (artifact_id, ordinal, finding_id, review_item_id)"
+        f" VALUES ({mark}, {mark}, {mark}, {mark})"
+    )
+    conn.execute(insert, (artifact, 0, second, None))  # admitted
+    conn.execute(insert, (artifact, 1, None, review))  # held for its review
+    conn.execute(insert, (artifact, 2, second, None))  # two rows may name one finding
+
+    def refused(statement: str, params: tuple = (), *, by: type[Exception] = error) -> None:
+        with pytest.raises(by):  # both stores autocommit: a refusal poisons nothing
+            conn.execute(statement, params)
+
+    if dialect == "sqlite":
+        guard: type[Exception] = error
+    else:
+        import psycopg
+
+        guard = psycopg.errors.ObjectNotInPrerequisiteState  # traust.reject_mutation()
+    other = "00000000-0000-4000-8000-000000000000"
+    refused(insert, (artifact, 0, first, None))  # one binding per row
+    refused(insert, (artifact, 3, None, None))  # bound or held
+    refused(insert, (artifact, -1, first, None))  # a position in the findings array
+    refused(insert, (other, 3, first, None))  # a stored artifact
+    refused(insert, (artifact, 3, other, None))  # a stored finding
+    refused(insert, (artifact, 3, None, other))  # a stored review
+    if dialect == "sqlite":
+        refused(insert, (artifact, "third", first, None))  # an integer, never text
+        refused(insert, (artifact, 3.5, first, None))
+        refused(
+            f"INSERT OR REPLACE INTO {table} (artifact_id, ordinal, finding_id)"
+            f" VALUES ({mark}, 0, {mark})",
+            (artifact, first),
+            by=guard,
+        )
+
+    held = f"UPDATE {table} SET finding_id = {mark} WHERE ordinal = 1"
+    conn.execute(held, (first,))  # settled: the held row takes its finding once
+    for statement, params in (
+        (held, (second,)),  # never another finding
+        (f"UPDATE {table} SET finding_id = NULL WHERE ordinal = 1", ()),
+        (f"UPDATE {table} SET finding_id = {mark} WHERE ordinal = 0", (first,)),
+        (f"UPDATE {table} SET ordinal = 7 WHERE ordinal = 0", ()),
+        (f"UPDATE {table} SET review_item_id = {mark} WHERE ordinal = 0", (review,)),
+        (f"UPDATE {table} SET review_item_id = NULL WHERE ordinal = 1", ()),
+        (f"DELETE FROM {table}", ()),
+    ):
+        refused(statement, params, by=guard)
+    if dialect == "postgres":
+        refused(f"TRUNCATE {table}", by=guard)
+    rows = conn.execute(
+        f"SELECT ordinal, finding_id, review_item_id FROM {table} ORDER BY ordinal"
+    ).fetchall()
+    assert [tuple(row) for row in rows] == [
+        (0, second, None),
+        (1, first, review),
+        (2, second, None),
+    ]
+
+
+def test_0011_is_additive_so_an_unattended_upgrade_applies_it() -> None:
+    for dialect in ("sqlite", "postgres"):
+        pending = migrations.pending_upgrades(dialect, {})
+        [script] = [u for u in pending if u.name == "0011_report_row_binding"]
+        assert script.destructive is None, dialect
+
+
+def test_a_findings_rows_and_a_reviews_held_rows_are_read_through_indexes(
+    store: tuple[Any, str, type[Exception]],
+) -> None:
+    conn, dialect, _ = store
+    migrations.run_upgrades(conn, dialect)
+    if dialect == "sqlite":
+        rows = conn.execute(
+            "SELECT name, sql FROM sqlite_master WHERE type = 'index'"
+            " AND tbl_name = 'report_row_binding' AND sql IS NOT NULL ORDER BY name"
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'traust'"
+            " AND tablename = 'report_row_binding' AND indexname LIKE 'idx_%' ORDER BY indexname"
+        ).fetchall()
+    assert [row[0] for row in rows] == [
+        "idx_report_row_binding_finding",
+        "idx_report_row_binding_review",
+    ]
+    (_, finding), (_, review) = rows
+    assert "finding_id" in finding and "IS NOT NULL" in finding
+    assert "review_item_id" in review and "IS NOT NULL" in review
 
 
 def test_a_failed_bootstrap_still_drops_the_test_database(
