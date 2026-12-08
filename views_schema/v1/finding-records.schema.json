@@ -854,7 +854,22 @@
                           "type": "object",
                           "properties": {
                             "product_scope": {
-                              "type": "null"
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "matched": {
+                                      "minItems": 1
+                                    }
+                                  },
+                                  "required": [
+                                    "matched"
+                                  ]
+                                }
+                              ]
                             },
                             "score": {
                               "type": "string"
@@ -879,7 +894,7 @@
               }
             }
           },
-          "description": "An environmental challenge is over an advisory's published Base vector: the finding names its advisory, and the selected statement stays visible; a challenge waiting for a Base (`awaiting_base`) has none: no statement selected, no scored authority statement scoped to no product kept, and no vector of the report's own (the copy Core takes as the Base when no authority is selected), so nothing computes a band and the finding is unscored at the published level (a score the report stated with no vector stays visible; a scanner word or a judgement may still label it)."
+          "description": "An environmental challenge is over an advisory's published Base vector: the finding names its advisory, and the selected statement stays visible; a challenge waiting for a Base (`awaiting_base`) has none: no statement selected, no eligible scored authority statement kept (scoped to no product, or a vendor's that matched the finding's package), and no vector of the report's own (the copy Core takes as the Base when no authority is selected), so nothing computes a band and the finding is unscored at the published level (a score the report stated with no vector stays visible; a scanner word or a judgement may still label it)."
         },
         {
           "if": {
@@ -1425,11 +1440,11 @@
               "type": "null"
             }
           ],
-          "description": "The statement selected by precedence; null when no statement is eligible: no source has a score, or every scored statement is scoped only to other products (`authority_scores` still keeps them). An environmental challenge then waits for a Base (`awaiting_base`)."
+          "description": "The statement selected by precedence; null when no statement is eligible: no source has a score, or every scored statement is a vendor's that matched nothing (`product_scope.matched` empty; `authority_scores` still keeps them). An environmental challenge then waits for a Base (`awaiting_base`)."
         },
         "conflict": {
           "type": "boolean",
-          "description": "True when two authorities' 3.x statements of the same version, among those eligible for the finding (scoped to no product, or to a product that is the finding's component), fall in different bands. Two vendor statements are two authorities when their `publisher` namespaces differ."
+          "description": "True when two authorities' 3.x statements of the same version, among those eligible for the finding (scoped to no product, or with a product that matched the finding's package), fall in different bands. Two vendor statements are two authorities when their `publisher` namespaces differ."
         },
         "challenge": {
           "oneOf": [
@@ -1482,7 +1497,7 @@
         "status": {
           "type": "string",
           "enum": ["applied", "awaiting_signoff", "awaiting_base"],
-          "description": "`applied`: the effective severity follows it (a raise, or a countersigned lowering). `awaiting_signoff`: a lowering waiting for a person's countersign; the severity it would replace stands. `awaiting_base`: an environmental challenge kept recorded but not applied while no eligible published Base exists (no authority statement selected and no vector of the report's own: no source has a score, or every scored statement is scoped to other products), so the finding is unscored at the published level; when a Base returns, Core re-applies it (D18) and checks its direction again (D17)."
+          "description": "`applied`: the effective severity follows it (a raise, or a countersigned lowering). `awaiting_signoff`: a lowering waiting for a person's countersign; the severity it would replace stands. `awaiting_base`: an environmental challenge kept recorded but not applied while no eligible published Base exists (no authority statement selected and no vector of the report's own: no source has a score, or every scored statement is a vendor's that matched nothing), so the finding is unscored at the published level; when a Base returns, Core re-applies it (D18) and checks its direction again (D17)."
         },
         "decision_id": {
           "type": "string",
@@ -1621,7 +1636,7 @@
               "type": "null"
             }
           ],
-          "description": "The products a vendor's CSAF/VEX score is for; null when the statement isn't scoped to products (every other source's, a vendor's CVE-wide record, the scanner's)."
+          "description": "For a vendor's CSAF/VEX score, the products it scores that matched the finding's package and how many products it covers (the full scope stays in Core's stored authority build); a score that matched nothing has no products and is never selected. Null when the statement isn't scoped to products (every other source's, a vendor's CVE-wide record, the scanner's)."
         }
       },
       "required": [
@@ -1690,39 +1705,64 @@
     },
     "cvss_product_scope": {
       "type": "object",
-      "description": "A vendor CSAF/VEX score's product scope as its document's product tree states it, each product once: the ids the score lists, and every product they name by id with its identifiers and the relationship that defines it.",
+      "description": "The part of a vendor CSAF/VEX score's product scope that bears on the finding, as its document's product tree states it, each product once: the scored products that matched the finding's package, every product they name by id with its identifiers and the relationship that defines it, and how many products the score covers. The full scope stays in Core's stored authority build, never in a view. A score that matched nothing has no products, only its count: it is kept but never selected.",
       "properties": {
-        "scored": {
+        "matched": {
           "type": "array",
-          "minItems": 1,
           "uniqueItems": true,
           "items": {
             "type": "string",
             "minLength": 1
           },
-          "description": "The CSAF product ids the score lists (`scores[].products`), each a key of `products`."
+          "description": "The CSAF product ids the score lists (`scores[].products`) whose package URL or CPE matched the finding's package, each a key of `products`; empty when none did. Which products match is Core's selection, never either relationship end alone."
         },
         "products": {
           "type": "object",
-          "minProperties": 1,
           "propertyNames": {
             "minLength": 1
           },
           "additionalProperties": {
             "$ref": "#/$defs/cvss_product"
           },
-          "description": "Every product the scope names, keyed by CSAF product id: the scored ones and every product their relationships reference, down to the leaves, each once. That every scored id and reference is a key, and that relationships form no cycle, is Core's to keep (a schema can't compare them)."
+          "description": "Every product the matched ones name, keyed by CSAF product id: the matched ones and every product their relationships reference, down to the leaves, each once; empty when nothing matched. That every matched id and reference is a key, that nothing else is, and that relationships form no cycle, is Core's to keep (a schema can't compare them)."
+        },
+        "scored_count": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many products the vendor's score covers (`scores[].products`), matched or not; never fewer than `matched` (Core's to keep)."
         }
       },
       "required": [
-        "scored",
-        "products"
+        "matched",
+        "products",
+        "scored_count"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "matched": {
+            "maxItems": 0
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "products": {
+            "maxProperties": 0
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "products": {
+            "minProperties": 1
+          }
+        }
+      }
     },
     "cvss_product": {
       "type": "object",
-      "description": "One product of a vendor's CSAF/VEX product tree: its own identifiers and, for a relationship product, the relationship that defines it. Whether a scored product is a finding's component is Core's selection, never either end alone.",
+      "description": "One product of a vendor's CSAF/VEX product tree: its own identifiers and, for a relationship product, the relationship that defines it. Whether a scored product matches a finding's package is Core's selection, never either end alone.",
       "properties": {
         "purl": {
           "$ref": "#/$defs/cvss_purl"
@@ -1894,14 +1934,14 @@
               "type": "null"
             }
           ],
-          "description": "The products a vendor's CSAF/VEX score is for; null when the statement isn't scoped to products (every other source's, a vendor's CVE-wide record, the scanner's)."
+          "description": "For a vendor's CSAF/VEX score, the products it scores that matched the finding's package (at least one: a score that matched nothing is never selected) and how many products it covers; the full scope stays in Core's stored authority build. Null when the statement isn't scoped to products (every other source's, a vendor's CVE-wide record, the scanner's)."
         },
         "reason": {
           "type": "string",
           "enum": [
             "precedence"
           ],
-          "description": "Why it was selected: `precedence`. A vendor's score scoped to a product that is the finding's component comes first; when the component matches several scored products, the score for the finding's platform (its image or product CPE) when Core knows it, otherwise the highest matching vendor score, never a lower one. Otherwise the first source in ranking order with a 3.x score (a 4.0 score only when no source has 3.x) among the statements scoped to no product. A score scoped only to other products is kept in `authority_scores` but never selected."
+          "description": "Why it was selected: `precedence`. A vendor's score with a product that matched the finding's package (`product_scope.matched`) comes first; when several vendor scores matched, the score for the finding's platform (its image or product CPE) when Core knows it, otherwise the highest matching vendor score, never a lower one. Otherwise the first source in ranking order with a 3.x score (a 4.0 score only when no source has 3.x) among the statements scoped to no product. A score that matched nothing (`matched` empty) is kept in `authority_scores` but never selected."
         }
       },
       "required": [
@@ -1929,6 +1969,13 @@
         "properties": {
           "publisher": {
             "type": "object"
+          },
+          "product_scope": {
+            "properties": {
+              "matched": {
+                "minItems": 1
+              }
+            }
           }
         }
       },

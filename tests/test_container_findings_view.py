@@ -428,13 +428,15 @@ def test_a_statement_carries_nothing_unknown(
         validator.validate(document)
 
 
-# A fictional vendor's CSAF/VEX score for two products, its scope as the product tree states
-# it: a relationship product (a package that is a component of a platform) and a platform leaf
-# with its own CPE, plus the package and platform the relationship names.
+# A fictional vendor's CSAF/VEX score that covers twelve products, two of which matched the
+# finding's package: a relationship product (a package that is a component of a platform) and
+# a platform leaf with its own CPE, plus the package and platform the relationship names. The
+# view carries only those, and the count; the other ten stay in Core's stored authority build.
 WIDGET = "example-platform-2:example-widget-0:1.4.2-1.noarch"
 SUITE = "example-suite-3"
 PACKAGE = "example-widget-0:1.4.2-1.noarch"
 PLATFORM = "example-platform-2"
+SCORED_COUNT = 12
 
 
 def _leaf(purl: str | None = None, cpe: str | None = None) -> dict[str, Any]:
@@ -460,14 +462,25 @@ SCOPED = {
     "document": "csaf:CVE-2026-0001",
     "publisher": {"name": "Example Vendor Product Security", "namespace": "https://vendor.example"},
     "product_scope": {
-        "scored": [WIDGET, SUITE],
+        "matched": [WIDGET, SUITE],
         "products": {
             WIDGET: _related("default_component_of", PACKAGE, PLATFORM),
             SUITE: _leaf(cpe="cpe:2.3:a:example:suite:3:*:*:*:*:*:*:*"),
             PACKAGE: _leaf(purl="pkg:rpm/example/example-widget@1.4.2-1?arch=noarch"),
             PLATFORM: _leaf(cpe="cpe:/a:example:platform:2"),
         },
+        "scored_count": SCORED_COUNT,
     },
+}
+
+# The same vendor's score for other products only: it matched nothing in the finding's package,
+# so the view carries none of its products, only how many it covers.
+UNMATCHED = {
+    **SCOPED,
+    "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "score": "9.8",
+    "band": "critical",
+    "product_scope": {"matched": [], "products": {}, "scored_count": 3},
 }
 
 
@@ -487,10 +500,44 @@ def _products(statement: dict[str, Any]) -> dict[str, Any]:
     return products
 
 
-def test_a_vendor_statement_names_the_products_it_scores(
+def test_a_vendor_statement_carries_its_matched_products_and_the_scored_count(
     validator: Draft202012Validator, document: dict[str, Any]
 ) -> None:
     validator.validate(_scoped(document))
+
+
+def test_a_vendor_statement_that_matched_nothing_is_kept_with_its_count(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    """Scored only for other products: kept beside the selected one, with no products and the
+    count, never null (null is a statement scoped to no product, which is eligible)."""
+    _authority(document)
+    _object(document, "cvss")["authority_scores"].append(copy.deepcopy(UNMATCHED))
+    validator.validate(document)
+
+
+def test_a_vendor_statement_that_matched_nothing_is_never_selected(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    _authority(document)
+    cvss = _object(document, "cvss")
+    cvss["authority_scores"].append(copy.deepcopy(UNMATCHED))
+    validator.validate(document)
+    cvss["selected"] = {**copy.deepcopy(UNMATCHED), "reason": "precedence"}
+    with pytest.raises(ValidationError):
+        validator.validate(document)
+
+
+def test_the_selected_vendor_statement_names_a_matched_product(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    """The selected statement carries the products it matched; emptying them while keeping the
+    count is the matched-nothing shape, which is never selected."""
+    cvss = _object(_scoped(document), "cvss")
+    validator.validate(document)
+    cvss["selected"]["product_scope"].update(matched=[], products={})
+    with pytest.raises(ValidationError):
+        validator.validate(document)
 
 
 @pytest.mark.parametrize(
@@ -524,13 +571,13 @@ def test_a_relationship_over_a_relationship_keeps_each_product_once(
     validator: Draft202012Validator, document: dict[str, Any]
 ) -> None:
     """A scored relationship whose component is itself an identifier-free relationship product,
-    shared with a second scored product: the scope names each product once, by id."""
+    shared with a second matched product: the scope names each product once, by id."""
     cvss = _object(_scoped(document), "cvss")
     bundle = "example-widget-with-runtime"
     runtime = "example-runtime-2.0"
     on_suite = f"{SUITE}:{bundle}"
     scope = {
-        "scored": [WIDGET, on_suite],
+        "matched": [WIDGET, on_suite],
         "products": {
             WIDGET: _related("default_component_of", bundle, PLATFORM),
             on_suite: _related("default_component_of", bundle, SUITE),
@@ -540,6 +587,7 @@ def test_a_relationship_over_a_relationship_keeps_each_product_once(
             PLATFORM: _leaf(cpe="cpe:/a:example:platform:2"),
             SUITE: _leaf(cpe="cpe:/a:example:suite:3"),
         },
+        "scored_count": SCORED_COUNT,
     }
     cvss["authority_scores"][-1]["product_scope"] = copy.deepcopy(scope)
     cvss["selected"]["product_scope"] = copy.deepcopy(scope)
@@ -567,11 +615,28 @@ def _end(field: str, value: Any) -> Any:
     "change",
     [
         pytest.param(lambda s: s.update(product_scope={}), id="an empty scope"),
-        pytest.param(lambda s: s["product_scope"].update(scored=[]), id="nothing scored"),
-        pytest.param(lambda s: s["product_scope"].update(scored=[WIDGET, WIDGET]), id="twice"),
-        pytest.param(lambda s: s["product_scope"].update(scored=[""]), id="an empty scored id"),
+        pytest.param(lambda s: s["product_scope"].pop("matched"), id="no matched field"),
+        pytest.param(lambda s: s["product_scope"].update(matched=[WIDGET, WIDGET]), id="twice"),
+        pytest.param(lambda s: s["product_scope"].update(matched=[""]), id="an empty matched id"),
         pytest.param(lambda s: s["product_scope"].pop("products"), id="no products"),
-        pytest.param(lambda s: s["product_scope"].update(products={}), id="no product named"),
+        pytest.param(
+            lambda s: s["product_scope"].update(products={}), id="matched with no product named"
+        ),
+        pytest.param(
+            lambda s: s["product_scope"].update(matched=[]), id="products with nothing matched"
+        ),
+        pytest.param(lambda s: s["product_scope"].pop("scored_count"), id="no scored count"),
+        pytest.param(
+            lambda s: s["product_scope"].update(scored_count=None), id="a null scored count"
+        ),
+        pytest.param(lambda s: s["product_scope"].update(scored_count=0), id="none scored"),
+        pytest.param(lambda s: s["product_scope"].update(scored_count=-1), id="a negative count"),
+        pytest.param(lambda s: s["product_scope"].update(scored_count=1.5), id="a partial count"),
+        pytest.param(lambda s: s["product_scope"].update(scored_count="12"), id="a count as text"),
+        pytest.param(
+            lambda s: s["product_scope"].update(scored=[WIDGET, SUITE]),
+            id="the full scored list, not only the matched",
+        ),
         pytest.param(lambda s: _products(s).update({"": _leaf()}), id="an empty product id"),
         pytest.param(lambda s: s["product_scope"].update(tree={}), id="an unknown scope field"),
         pytest.param(lambda s: _products(s)[SUITE].pop("purl"), id="no purl field"),
@@ -609,6 +674,7 @@ def test_a_product_scope_out_of_contract_is_rejected(
     validator: Draft202012Validator, document: dict[str, Any], target: str, change: Any
 ) -> None:
     cvss = _object(_scoped(document), "cvss")
+    validator.validate(document)
     change(cvss["selected"] if target == "selected" else cvss["authority_scores"][-1])
     with pytest.raises(ValidationError):
         validator.validate(document)
@@ -782,8 +848,8 @@ def _challenged(document: dict[str, Any], status: str = "applied") -> dict[str, 
 
 def _base_lost(document: dict[str, Any]) -> dict[str, Any]:
     """The challenged example after its Base became ineligible: the only scored statement is a
-    vendor's for other products, so nothing is selected, the finding is unscored at the
-    published level, and the challenge stays recorded, waiting for a Base."""
+    vendor's for other products (it matched nothing), so nothing is selected, the finding is
+    unscored at the published level, and the challenge stays recorded, waiting for a Base."""
     _challenged(document, status="awaiting_base")
     cvss = _object(document, "cvss")
     cvss.update(
@@ -791,7 +857,7 @@ def _base_lost(document: dict[str, Any]) -> dict[str, Any]:
         vector=None,
         severity=None,
         basis="unrated",
-        authority_scores=[copy.deepcopy(SCOPED)],
+        authority_scores=[copy.deepcopy(UNMATCHED)],
         selected=None,
     )
     _object(document, "finding_view")["effective_severity"] = None
@@ -828,6 +894,10 @@ def test_a_challenge_with_no_eligible_base_stays_recorded_unapplied(
             id="waiting beside an eligible unscoped authority score",
         ),
         pytest.param(
+            lambda d: _object(d, "cvss")["authority_scores"].append(copy.deepcopy(SCOPED)),
+            id="waiting beside a vendor score that matched the finding",
+        ),
+        pytest.param(
             lambda d: _object(d, "cvss").update(
                 score="7.5", vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
             ),
@@ -862,7 +932,8 @@ def test_a_challenge_with_no_eligible_base_stays_recorded_unapplied(
 def test_a_challenge_waiting_for_a_base_out_of_contract_is_rejected(
     validator: Draft202012Validator, document: dict[str, Any], change: Any
 ) -> None:
-    change(_base_lost(document))
+    validator.validate(_base_lost(document))
+    change(document)
     with pytest.raises(ValidationError):
         validator.validate(document)
 
