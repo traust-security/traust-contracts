@@ -254,7 +254,9 @@ are not forks, since their identity was minted as an import.
   included.
 - **Rollout.** A consumer that validates reports against an embedded copy of this schema
   (source-code-intelligence, through the SDK) rejects `dependency.fork` until it carries this
-  revision. Its pin is live before any producer emits the field.
+  revision. Its pin is live before any producer emits the field. So is traust-core's
+  fork-aware intake (traust-core#592, with `0010` applied): a Core that only re-pins this
+  schema would accept the marker but file a fork and an import of one package as one finding.
 
 ## A report row's finding
 
@@ -272,7 +274,14 @@ the row, as the recorded finding or as a new one.
 - **Bound once.** Every column is fixed at insert, except that a held row's `finding_id` is set
   once, from NULL. A bound row is never moved, rebound or deleted. The guard is an append-only
   trigger with that one carve-out, in both dialects (SQLite also refuses `INSERT OR REPLACE`).
-- **Bound or held.** A row names its finding or its review, and may name both once settled.
+- **Admitted or held at insert.** A row is inserted naming its finding or its review, never
+  both; it names both only once settling binds it.
+- **A findings document's rows.** The artifact is a `report` or a `vuln-findings` document, the
+  two whose findings rows intake admits one by one and a rebaseline review can hold.
+- **Retries.** An identical retry records nothing in both dialects, with or without
+  `ON CONFLICT DO NOTHING`; a second row naming another finding or review for the same position
+  is refused. Core's writer reads a report's recorded rows in the admitting transaction and
+  inserts only the rows not yet recorded.
 - **Older reports.** A report recorded before `0011` has no rows. Core reads it as it did before,
   and nothing is backfilled.
 - **The upgrade is additive.** `0011` creates the table, its two partial indexes (a finding's

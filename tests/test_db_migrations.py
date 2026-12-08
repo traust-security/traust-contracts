@@ -689,6 +689,22 @@ def test_a_report_row_is_bound_once_and_a_held_row_once_settled(
             by=guard,
         )
 
+    refused(insert, (artifact, 3, first, review))  # admitted or held at insert, never both
+    count = f"SELECT count(*) FROM {table}"
+    for retry in (insert, insert + " ON CONFLICT (artifact_id, ordinal) DO NOTHING"):
+        conn.execute(retry, (artifact, 0, second, None))  # an identical retry records nothing
+        conn.execute(retry, (artifact, 1, None, review))
+        refused(retry, (artifact, 0, first, None))  # another finding for the row: refused
+    if dialect == "sqlite":  # an identical replacement keeps the recorded row
+        kept = conn.execute(f"SELECT id FROM {table} WHERE ordinal = 0").fetchone()[0]
+        conn.execute(
+            f"INSERT OR REPLACE INTO {table} (artifact_id, ordinal, finding_id)"
+            f" VALUES ({mark}, 0, {mark})",
+            (artifact, second),
+        )
+        assert conn.execute(f"SELECT id FROM {table} WHERE ordinal = 0").fetchone()[0] == kept
+    assert conn.execute(count).fetchone()[0] == 3
+
     held = f"UPDATE {table} SET finding_id = {mark} WHERE ordinal = 1"
     conn.execute(held, (first,))  # settled: the held row takes its finding once
     for statement, params in (
@@ -711,6 +727,38 @@ def test_a_report_row_is_bound_once_and_a_held_row_once_settled(
         (1, first, review),
         (2, second, None),
     ]
+
+
+def test_only_a_report_or_a_vuln_scan_has_bound_rows(
+    store: tuple[Any, str, type[Exception]],
+) -> None:
+    """A row is a row of a document whose findings intake admits one by one and a review can
+    hold: a report's or a vuln scan's, never another artifact's, bound or held."""
+    conn, dialect, error = store
+    n = _names(dialect)
+    migrations.run_upgrades(conn, dialect)
+    mark, table = n["mark"], n["report_row_binding"]
+    _, finding, _, review = _report_store(conn, n)
+    artifacts = {}
+    for n_, kind in enumerate(("vuln-findings", "code-facts", "adapter-result")):
+        conn.execute(
+            f"INSERT INTO {n['artifact']} (digest, kind, uri) VALUES ({mark}, {mark}, 'file:///o')",
+            (f"{n_}" * 64, kind),
+        )
+        artifacts[kind] = conn.execute(
+            f"SELECT id FROM {n['artifact']} WHERE kind = {mark}", (kind,)
+        ).fetchone()[0]
+    insert = (
+        f"INSERT INTO {table} (artifact_id, ordinal, finding_id, review_item_id)"
+        f" VALUES ({mark}, {mark}, {mark}, {mark})"
+    )
+    conn.execute(insert, (artifacts["vuln-findings"], 0, finding, None))
+    conn.execute(insert, (artifacts["vuln-findings"], 1, None, review))
+    for kind in ("code-facts", "adapter-result"):
+        for row in ((artifacts[kind], 0, finding, None), (artifacts[kind], 1, None, review)):
+            with pytest.raises(error):
+                conn.execute(insert, row)
+    assert conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 2
 
 
 def test_0011_is_additive_so_an_unattended_upgrade_applies_it() -> None:

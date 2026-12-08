@@ -6,7 +6,8 @@
 -- a multi-step change (an alias added, then a rename) can otherwise bind a row to another
 -- row's finding. A row a re-audit holds for its rebaseline review is pending: review_item_id
 -- names the review and finding_id stays NULL until settling admits it, once. Every column is
--- fixed at insert except that one step; a bound row never moves and is never deleted.
+-- fixed at insert except that one step; a bound row never moves and is never deleted. The
+-- guards are what only the store can keep: once written, no ordinary write corrects a row.
 -- Reports recorded before this upgrade have no rows: core reads them as it did before.
 -- Additive only, so an unattended upgrade applies it.
 CREATE TABLE IF NOT EXISTS traust.report_row_binding (
@@ -32,6 +33,45 @@ CREATE INDEX IF NOT EXISTS idx_report_row_binding_finding
 CREATE INDEX IF NOT EXISTS idx_report_row_binding_review
     ON traust.report_row_binding (review_item_id)
     WHERE review_item_id IS NOT NULL;
+
+-- What a row is at insert, which no later write can correct (the guards below fix it): a row
+-- of a document whose findings intake admits row by row and a rebaseline review can hold (a
+-- report or a vuln scan), and either admitted (its finding) or held (its review), never both:
+-- a held row takes its finding only by settling. An identical retry records nothing, as
+-- ON CONFLICT DO NOTHING would; any other second row for the same position is refused.
+CREATE OR REPLACE FUNCTION traust.report_row_binding_insert()
+RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF (SELECT kind FROM traust.artifact WHERE id = NEW.artifact_id)
+        NOT IN ('report', 'vuln-findings') THEN
+        RAISE EXCEPTION 'report_row_binding: artifact % holds no findings rows', NEW.artifact_id
+            USING ERRCODE = 'check_violation';
+    END IF;
+    IF NEW.finding_id IS NOT NULL AND NEW.review_item_id IS NOT NULL THEN
+        RAISE EXCEPTION 'report_row_binding: a row is recorded admitted or held, not both'
+            USING ERRCODE = 'check_violation';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM traust.report_row_binding
+        WHERE artifact_id = NEW.artifact_id AND ordinal = NEW.ordinal
+          AND finding_id IS NOT DISTINCT FROM NEW.finding_id
+          AND review_item_id IS NOT DISTINCT FROM NEW.review_item_id
+    ) THEN
+        RETURN NULL;
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM traust.report_row_binding
+        WHERE artifact_id = NEW.artifact_id AND ordinal = NEW.ordinal
+    ) THEN
+        RAISE EXCEPTION 'report_row_binding: row % of artifact % is already recorded',
+            NEW.ordinal, NEW.artifact_id USING ERRCODE = 'unique_violation';
+    END IF;
+    RETURN NEW;
+END $$;
+
+CREATE TRIGGER report_row_binding_insert
+BEFORE INSERT ON traust.report_row_binding
+FOR EACH ROW EXECUTE FUNCTION traust.report_row_binding_insert();
 
 -- Bound once: the only update a row takes is a held row's finding, set from NULL.
 CREATE TRIGGER report_row_binding_reject_mutation

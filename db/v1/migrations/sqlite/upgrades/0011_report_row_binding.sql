@@ -6,7 +6,8 @@
 -- a multi-step change (an alias added, then a rename) can otherwise bind a row to another
 -- row's finding. A row a re-audit holds for its rebaseline review is pending: review_item_id
 -- names the review and finding_id stays NULL until settling admits it, once. Every column is
--- fixed at insert except that one step; a bound row never moves and is never deleted.
+-- fixed at insert except that one step; a bound row never moves and is never deleted. The
+-- guards are what only the store can keep: once written, no ordinary write corrects a row.
 -- Reports recorded before this upgrade have no rows: core reads them as it did before.
 -- Additive only, so an unattended upgrade applies it.
 CREATE TABLE IF NOT EXISTS report_row_binding (
@@ -31,16 +32,31 @@ CREATE INDEX IF NOT EXISTS idx_report_row_binding_review
     ON report_row_binding (review_item_id)
     WHERE review_item_id IS NOT NULL;
 
--- INSERT OR REPLACE would delete a conflicting row (by id, or by artifact and position)
--- without firing the delete trigger, rebinding the row
-CREATE TRIGGER IF NOT EXISTS report_row_binding_reject_replace
+-- What a row is at insert, which no later write can correct (the guards below fix it): a row
+-- of a document whose findings intake admits row by row and a rebaseline review can hold (a
+-- report or a vuln scan), and either admitted (its finding) or held (its review), never both:
+-- a held row takes its finding only by settling. An identical retry records nothing, whatever
+-- its conflict clause; any other second row for the same position or id is refused, so
+-- INSERT OR REPLACE never deletes a recorded row (it would, without firing the delete guard).
+CREATE TRIGGER IF NOT EXISTS report_row_binding_insert
 BEFORE INSERT ON report_row_binding
-WHEN EXISTS (
-    SELECT 1 FROM report_row_binding
-    WHERE id = NEW.id OR (artifact_id = NEW.artifact_id AND ordinal = NEW.ordinal)
-)
 BEGIN
-  SELECT RAISE(ABORT, 'report_row_binding rows are bound once');
+  SELECT RAISE(ABORT, 'report_row_binding rows are rows of a report or a vuln scan')
+  WHERE (SELECT kind FROM artifact WHERE id = NEW.artifact_id)
+      NOT IN ('report', 'vuln-findings');
+  SELECT RAISE(ABORT, 'report_row_binding rows are recorded admitted or held, not both')
+  WHERE NEW.finding_id IS NOT NULL AND NEW.review_item_id IS NOT NULL;
+  SELECT RAISE(IGNORE)
+  WHERE EXISTS (
+      SELECT 1 FROM report_row_binding
+      WHERE artifact_id = NEW.artifact_id AND ordinal = NEW.ordinal
+        AND finding_id IS NEW.finding_id AND review_item_id IS NEW.review_item_id
+  );
+  SELECT RAISE(ABORT, 'report_row_binding rows are bound once')
+  WHERE EXISTS (
+      SELECT 1 FROM report_row_binding
+      WHERE id = NEW.id OR (artifact_id = NEW.artifact_id AND ordinal = NEW.ordinal)
+  );
 END;
 
 -- Bound once: the only update a row takes is a held row's finding, set from NULL.
