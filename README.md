@@ -223,7 +223,7 @@ matching recipes remain ambiguous, not merged or ranked.
 
 ## A finding's package and fork marker
 
-A finding records its package when it is filed (upgrade `0009_finding_package`):
+A finding records its package when it is filed (upgrade `0010_finding_package`):
 `finding.package_id`, the one `package` row for its ecosystem and name in traust-core's
 canonical form, and `finding.purl`, its package URL where the filing states one, in
 traust-core's canonical form without a version (the finding spans versions). traust-core's
@@ -247,7 +247,7 @@ are not forks, since their identity was minted as an import.
   reference for the copy, never as `not_imported`.
 - **Consumers keep a fork and an import apart.** A consumer that collapses findings by advisory,
   ecosystem, module and installed version (triage's dedupe) adds `fork` to that key.
-- **The upgrade is additive.** `0009` declares no destructive work, so an unattended upgrade
+- **The upgrade is additive.** `0010` declares no destructive work, so an unattended upgrade
   applies it. The columns are set at insert and no trigger watches them: a writer that sets
   them on an existing row (a backfill) stamps `updated_at` in the same statement.
   `idx_finding_package` serves a package's findings, a package delete's RESTRICT check

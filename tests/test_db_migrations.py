@@ -33,7 +33,8 @@ SHIPPED = [
     "0006_finding_current_validity",
     "0007_decision_challenged_cvss_vector",
     "0008_finding_current_cvss_score",
-    "0009_finding_package",
+    "0009_artifact_role",
+    "0010_finding_package",
 ]
 # the next script after the shipped channel
 FUTURE = f"{len(SHIPPED) + 1:04d}_add_note"
@@ -181,6 +182,47 @@ def test_an_existing_finding_keeps_its_row_and_has_no_current_validity_until_sta
     assert conn.execute("SELECT updated_at FROM finding").fetchone() == updated  # a stamp
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("UPDATE finding SET current_validity = 'refuted'")
+
+
+def test_an_existing_artifact_keeps_its_row_and_admits_only_the_role_stamp(tmp_path: Path) -> None:
+    """0009 on a store that already holds report artifacts: the rows survive unchanged with
+    no role (NULL - no answer) until core's data channel stamps them, the role column is
+    checked against the baseline/cumulative vocabulary, the append-only guard admits a
+    role-only update and nothing else, and a delete stays refused."""
+    conn = _sqlite()
+    shipped = {path.stem: path for path in migrations.upgrade_files("sqlite")}
+    script = shipped["0009_artifact_role"]
+    upgrades = tmp_path / "sqlite" / "upgrades"
+    upgrades.mkdir(parents=True)
+    for name, path in shipped.items():
+        if name < script.stem:
+            (upgrades / path.name).write_bytes(path.read_bytes())
+    migrations.run_upgrades(conn, "sqlite", root=tmp_path)
+    conn.execute(
+        "INSERT INTO artifact (digest, kind, uri) VALUES ('"
+        + "a" * 64
+        + "', 'report', 'file:///a')"
+    )
+    before = conn.execute("SELECT * FROM artifact").fetchall()
+
+    (upgrades / script.name).write_bytes(script.read_bytes())
+    applied = migrations.run_upgrades(conn, "sqlite", root=tmp_path)
+
+    assert [u.name for u in applied] == ["0009_artifact_role"]
+    after = conn.execute("SELECT * FROM artifact").fetchall()
+    assert [row[:-1] for row in after] == before
+    assert [row[-1] for row in after] == [None]
+    columns = [row[1] for row in conn.execute("PRAGMA table_info(artifact)")]
+    assert "role" in columns
+    conn.execute("UPDATE artifact SET role = 'baseline'")  # the carve-out admits the stamp
+    assert conn.execute("SELECT role FROM artifact").fetchall() == [("baseline",)]
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE artifact SET role = 'standard'")
+    with pytest.raises(sqlite3.IntegrityError):  # the guard still refuses any other column
+        conn.execute("UPDATE artifact SET uri = 'file:///elsewhere'")
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("DELETE FROM artifact")
+    conn.execute("UPDATE artifact SET role = NULL")  # the stamp is revisable by the channel
 
 
 DIVERGENCE = json.loads((Path(__file__).parents[1] / "enums/v1/divergence-reason.json").read_text())
@@ -380,11 +422,11 @@ def _names(dialect: str) -> dict[str, str]:
 def test_an_existing_finding_keeps_its_row_and_names_no_package_until_core_records_one(
     store: tuple[Any, str, type[Exception]], tmp_path: Path
 ) -> None:
-    """0009 on a store that already holds findings: every row survives unchanged, records no
+    """0010 on a store that already holds findings: every row survives unchanged, records no
     package and no package URL, and is not a fork (its identity was minted as an import)."""
     conn, dialect, _ = store
     n = _names(dialect)
-    upgrades, script = _through(conn, dialect, tmp_path, "0009_finding_package")
+    upgrades, script = _through(conn, dialect, tmp_path, "0010_finding_package")
     conn.execute(
         f"INSERT INTO {n['repository']} (url, public) VALUES ({n['mark']}, {n['true']})",
         ("https://example.com/r1",),
@@ -400,7 +442,7 @@ def test_an_existing_finding_keeps_its_row_and_names_no_package_until_core_recor
     (upgrades / script.name).write_bytes(script.read_bytes())
     applied = migrations.run_upgrades(conn, dialect, root=tmp_path)
 
-    assert [u.name for u in applied] == ["0009_finding_package"]
+    assert [u.name for u in applied] == ["0010_finding_package"]
     after = conn.execute(f"SELECT * FROM {n['finding']}").fetchall()
     assert [row[:-3] for row in after] == before
     assert [tuple(row[-3:]) for row in after] == [(None, None, False)]
@@ -511,12 +553,12 @@ def test_a_package_backfill_writes_the_row_once_and_keeps_the_writers_stamp(
     assert updated_at().startswith("2026-02-01")
 
 
-def test_0009_is_additive_so_an_unattended_upgrade_applies_it() -> None:
+def test_0010_is_additive_so_an_unattended_upgrade_applies_it() -> None:
     """Core applies a pending script declaring destructive work only when an operator
-    acknowledges it; 0009 declares none, so a rollout's seed job opens the store."""
+    acknowledges it; 0010 declares none, so a rollout's seed job opens the store."""
     for dialect in ("sqlite", "postgres"):
         pending = migrations.pending_upgrades(dialect, {})
-        [script] = [u for u in pending if u.name == "0009_finding_package"]
+        [script] = [u for u in pending if u.name == "0010_finding_package"]
         assert script.destructive is None, dialect
 
 
