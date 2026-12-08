@@ -522,8 +522,13 @@ package URL, CPE and the relationship (category and both ends' ids) that defines
 `scored_count`, how many products the score covers, matched or not. The full scope stays in
 traust-core's stored authority build. A vendor score that matched nothing keeps its scope with
 `matched` and `products` empty and its `scored_count`: never null, since null is a statement
-scoped to no product, which is eligible. A selected vendor statement always has a matched
-product. That every id resolves, that `products` names nothing else, that `scored_count` is
+scoped to no product, which is eligible. A selected product-scoped vendor statement always has
+a matched product; a vendor's CVE-wide statement (`product_scope: null`) can still be selected
+by the normal order. The match is against the finding's package, so every occurrence and
+container row of the finding shares one scope: a row's selection for its image picks among the
+matched products by their relationships' platform, and anything that needs an unmatched product
+reads traust-core's stored authority build, never a view's `authority_scores`. That every id
+resolves, that `products` names nothing else, that `scored_count` is
 at least the matched count, and whether a scored product matches the finding's package (never
 either relationship end alone), are traust-core's. Each identifier is null when the tree gives
 none; a CPE is checked as CSAF 2.0 checks it (anchored at both ends) and a purl needs a name;
@@ -814,7 +819,7 @@ trusts. traust-core refuses a decision carrying both a `severity` and a
 countersign through the service or REST, a restatement and its own re-application. A lowering
 still waits for a person's countersign before the finding counts at it. When no eligible
 published Base remains (no authority statement selected and no vector of the report's own, which
-traust-core otherwise takes as the Base: no source has a score, or every scored statement is a
+traust-core otherwise takes as the Base, as the scanner's selected statement: no source has a score, or every scored statement is a
 vendor's that matched nothing), the finding view keeps an environmental challenge recorded with
 status `awaiting_base`: it is not applied, nothing is selected, no eligible scored authority
 statement (scoped to no product, or a vendor's with a matched product) is kept, no band is

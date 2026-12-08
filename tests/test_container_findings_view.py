@@ -543,7 +543,7 @@ def test_the_selected_vendor_statement_names_a_matched_product(
 @pytest.mark.parametrize(
     ("product", "field", "value"),
     [
-        (SUITE, "cpe", None),  # a product its tree gives no identifier
+        (PLATFORM, "cpe", None),  # a referenced product its tree gives no identifier
         (SUITE, "cpe", "cPe:/a:example:platform:2"),  # CSAF's 2.2 URI is case-insensitive
         (SUITE, "cpe", "cpe:/a:example:platform"),
         (SUITE, "purl", "pkg:npm/%40example/widget@1.0.0"),
@@ -562,7 +562,7 @@ def test_a_scoped_product_accepts_what_csaf_allows(
     for statement in (cvss["authority_scores"][-1], cvss["selected"]):  # one statement, both copies
         products = _products(statement)
         products[product][field] = value
-        if product == PLATFORM:
+        if product == PLATFORM and field == "purl":
             products[WIDGET]["relationship"]["category"] = "installed_with"
     validator.validate(document)
 
@@ -586,6 +586,31 @@ def test_a_relationship_over_a_relationship_keeps_each_product_once(
             runtime: _leaf(purl="pkg:rpm/example/example-runtime@2.0"),
             PLATFORM: _leaf(cpe="cpe:/a:example:platform:2"),
             SUITE: _leaf(cpe="cpe:/a:example:suite:3"),
+        },
+        "scored_count": SCORED_COUNT,
+    }
+    cvss["authority_scores"][-1]["product_scope"] = copy.deepcopy(scope)
+    cvss["selected"]["product_scope"] = copy.deepcopy(scope)
+    validator.validate(document)
+
+
+def test_a_container_row_picks_its_platform_among_the_matched_products(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    """The finding's package matched the vendor's product on two platforms; both are in the
+    finding's one scope, so a container row selects for its image's platform from the view
+    without the vendor's unmatched products."""
+    cvss = _object(_scoped(document), "cvss")
+    other = "example-platform-3"
+    on_other = f"{other}:{PACKAGE}"
+    scope = {
+        "matched": [WIDGET, on_other],
+        "products": {
+            WIDGET: _related("default_component_of", PACKAGE, PLATFORM),
+            on_other: _related("default_component_of", PACKAGE, other),
+            PACKAGE: _leaf(purl="pkg:rpm/example/example-widget@1.4.2-1?arch=noarch"),
+            PLATFORM: _leaf(cpe="cpe:/a:example:platform:2"),
+            other: _leaf(cpe="cpe:/a:example:platform:3"),
         },
         "scored_count": SCORED_COUNT,
     }
@@ -934,6 +959,53 @@ def test_a_challenge_waiting_for_a_base_out_of_contract_is_rejected(
 ) -> None:
     validator.validate(_base_lost(document))
     change(document)
+    with pytest.raises(ValidationError):
+        validator.validate(document)
+
+
+def _scanner_base(document: dict[str, Any]) -> dict[str, Any]:
+    """The lost-Base example whose report has its own scored vector: that is the scanner's
+    statement, which Core selects, so the challenge applies over it instead of waiting."""
+    _base_lost(document)
+    vector = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+    scanner = {
+        **NIST,
+        "vector": vector,
+        "source": "scanner",
+        "scored_by": None,
+        "document": "occurrence",
+        "acquired_at": None,
+    }
+    cvss = _object(document, "cvss")
+    cvss.update(
+        vector=vector,
+        score="9.8",
+        severity="critical",
+        basis="environmental",
+        selected={**scanner, "reason": "precedence"},
+    )
+    cvss["challenge"]["status"] = "applied"
+    _object(document, "occurrence").update(cvss_vector=vector, cvss_score="9.8")
+    _object(document, "finding_view")["effective_severity"] = "high"
+    return document
+
+
+def test_a_report_s_own_vector_is_selected_and_the_challenge_applies(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    validator.validate(_scanner_base(document))
+
+
+@pytest.mark.parametrize("status", ["applied", "awaiting_signoff", "awaiting_base"])
+def test_nothing_selected_beside_the_report_s_own_vector_is_rejected(
+    validator: Draft202012Validator, document: dict[str, Any], status: str
+) -> None:
+    """With the report's own vector nothing is unselected: no status, waiting included, holds
+    an environmental challenge with no statement selected beside it."""
+    cvss = _object(_scanner_base(document), "cvss")
+    validator.validate(document)
+    cvss["selected"] = None
+    cvss["challenge"]["status"] = status
     with pytest.raises(ValidationError):
         validator.validate(document)
 
