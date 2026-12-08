@@ -221,6 +221,25 @@ on both SQLite and PostgreSQL. The existing unique `(repository_id,
 fingerprint_algo, fingerprint)` constraint remains the identity owner; multiple
 matching recipes remain ambiguous, not merged or ranked.
 
+## A finding's package and fork marker
+
+A finding records its package when it is filed (upgrade `0009_finding_package`):
+`finding.package_id`, the one `package` row for its ecosystem and name in traust-core's
+canonical form, and `finding.purl`, its package URL where the filing states one, in
+traust-core's canonical form without a version (the finding spans versions). traust-core's
+intake writes both from the report's `finding.dependency` block, the block that already mints
+the exposure fingerprint, so matching a vendor's CSAF/VEX product by package URL or CPE reads
+the finding's own row. Two packages hit by one advisory in one repository stay two findings.
+
+`finding.dependency.fork` (report, vuln-findings, adapter-result and `not_affected` entries,
+which share the block) is `true` when the dependency is forked or vendored code kept in the
+repository, not an imported package: `module` and `ecosystem` name the upstream it was copied
+from. The store keeps it as `finding.fork`. traust-core's finding identity includes it and its
+prepared triage items carry it, so a repository that forks a package and also imports it gets
+two findings for one advisory: the fork's fix is a change to the copy, the import's a version
+bump. A package URL and the fork marker need a package; existing rows record no package and
+are not forks, since their identity was minted as an import.
+
 ## Attempt-scoped external references
 
 `finding_external_ref.assessment_id` optionally attributes an external link to one

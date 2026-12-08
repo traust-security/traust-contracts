@@ -1017,6 +1017,10 @@
               "type": "string",
               "description": "Package URL when available \u2014 the portable identity for cross-system joins."
             },
+            "fork": {
+              "type": "boolean",
+              "description": "True when the dependency is forked or vendored code kept in the repository, not an imported package: `module` and `ecosystem` name the upstream it was copied from, and the fix is a change to the copy, not a version bump. A fork and an import of one package hit by one advisory are two findings, so traust-core's finding identity includes the marker and its prepared triage items carry it. Absent or false: an imported package. Set by the producer that files the match (secure-code-audit's fork advisory-lag findings)."
+            },
             "vulnerable_range": {
               "type": "string"
             },

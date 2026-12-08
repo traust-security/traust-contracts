@@ -81,6 +81,7 @@ class DependencyProvenance(ContractModel):
         {
             "ecosystem",
             "purl",
+            "fork",
             "vulnerable_range",
             "fixed_version",
             "installed_version",
@@ -94,6 +95,8 @@ class DependencyProvenance(ContractModel):
     module: str
     ecosystem: str | None = None
     purl: str | None = None
+    # forked or vendored code kept in the repository, not an imported package (schema `fork`)
+    fork: bool | None = Field(default=None, strict=True)
     vulnerable_range: str | None = None
     fixed_version: str | None = None
     installed_version: str | None = None

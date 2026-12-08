@@ -33,6 +33,7 @@ SHIPPED = [
     "0006_finding_current_validity",
     "0007_decision_challenged_cvss_vector",
     "0008_finding_current_cvss_score",
+    "0009_finding_package",
 ]
 # the next script after the shipped channel
 FUTURE = f"{len(SHIPPED) + 1:04d}_add_note"
@@ -339,6 +340,159 @@ def test_an_existing_finding_keeps_its_row_and_is_unscored_until_stamped(
     for bad in (-0.1, 10.1):
         with pytest.raises(error):
             conn.execute(f"UPDATE {finding} SET current_cvss_score = {mark}", (bad,))
+
+
+def _through(conn: Any, dialect: str, tmp_path: Path, last: str) -> tuple[Path, Path]:
+    """Apply the shipped channel before ``last``; return its upgrades dir and ``last``."""
+    shipped = {path.stem: path for path in migrations.upgrade_files(dialect)}
+    script = shipped[last]
+    upgrades = tmp_path / dialect / "upgrades"
+    upgrades.mkdir(parents=True)
+    for name, path in shipped.items():
+        if name < script.stem:
+            (upgrades / path.name).write_bytes(path.read_bytes())
+    migrations.run_upgrades(conn, dialect, root=tmp_path)
+    return upgrades, script
+
+
+def _names(dialect: str) -> dict[str, str]:
+    if dialect == "sqlite":
+        return {
+            "finding": "finding",
+            "repository": "repository",
+            "package": "package",
+            "advisory": "advisory",
+            "mark": "?",
+            "true": "1",
+            "false": "0",
+        }
+    return {
+        "finding": "traust.finding",
+        "repository": "traust.repository",
+        "package": "traust.package",
+        "advisory": "traust.advisory",
+        "mark": "%s",
+        "true": "TRUE",
+        "false": "FALSE",
+    }
+
+
+def test_an_existing_finding_keeps_its_row_and_names_no_package_until_core_records_one(
+    store: tuple[Any, str, type[Exception]], tmp_path: Path
+) -> None:
+    """0009 on a store that already holds findings: every row survives unchanged, records no
+    package and no package URL, and is not a fork (its identity was minted as an import)."""
+    conn, dialect, _ = store
+    n = _names(dialect)
+    upgrades, script = _through(conn, dialect, tmp_path, "0009_finding_package")
+    conn.execute(
+        f"INSERT INTO {n['repository']} (url, public) VALUES ({n['mark']}, {n['true']})",
+        ("https://example.com/r1",),
+    )
+    repo = conn.execute(f"SELECT id FROM {n['repository']}").fetchone()[0]
+    conn.execute(
+        f"INSERT INTO {n['finding']} (repository_id, fingerprint_algo, fingerprint, title)"
+        f" VALUES ({n['mark']}, 'sha256', 'a1', 't')",
+        (repo,),
+    )
+    before = conn.execute(f"SELECT * FROM {n['finding']}").fetchall()
+
+    (upgrades / script.name).write_bytes(script.read_bytes())
+    applied = migrations.run_upgrades(conn, dialect, root=tmp_path)
+
+    assert [u.name for u in applied] == ["0009_finding_package"]
+    after = conn.execute(f"SELECT * FROM {n['finding']}").fetchall()
+    assert [row[:-3] for row in after] == before
+    assert [tuple(row[-3:]) for row in after] == [(None, None, False)]
+
+
+def test_a_fork_and_an_import_of_one_package_are_two_findings_naming_it(
+    store: tuple[Any, str, type[Exception]],
+) -> None:
+    """A finding records its package (the one package row per ecosystem and name) and, where
+    known, its package URL; the fork marker tells a fork's finding from the import's."""
+    conn, dialect, error = store
+    n = _names(dialect)
+    migrations.run_upgrades(conn, dialect)
+    mark = n["mark"]
+    conn.execute(
+        f"INSERT INTO {n['repository']} (url, public) VALUES ({mark}, {n['true']})",
+        ("https://example.com/r1",),
+    )
+    repo = conn.execute(f"SELECT id FROM {n['repository']}").fetchone()[0]
+    conn.execute(f"INSERT INTO {n['advisory']} (identifier) VALUES ('CVE-2026-0101')")
+    advisory = conn.execute(f"SELECT id FROM {n['advisory']}").fetchone()[0]
+    conn.execute(f"INSERT INTO {n['package']} (ecosystem, name) VALUES ('npm', 'example-lib')")
+    package = conn.execute(f"SELECT id FROM {n['package']}").fetchone()[0]
+    insert = (
+        f"INSERT INTO {n['finding']} (repository_id, advisory_id, advisory_match,"
+        " fingerprint_algo, fingerprint, title, package_id, purl, fork)"
+        f" VALUES ({mark}, {mark}, 'confirmed', 'exposure-v1', {mark}, 't', {mark}, {mark}, {{}})"
+    )
+    conn.execute(
+        insert.format(n["false"]), (repo, advisory, "import", package, "pkg:npm/example-lib")
+    )
+    conn.execute(insert.format(n["true"]), (repo, advisory, "fork", package, None))
+    rows = conn.execute(
+        f"SELECT fingerprint, package_id, purl, fork FROM {n['finding']} ORDER BY fingerprint"
+    ).fetchall()
+    assert [tuple(row) for row in rows] == [
+        ("fork", package, None, True),
+        ("import", package, "pkg:npm/example-lib", False),
+    ]
+
+    def refused(statement: str, params: tuple) -> None:
+        with pytest.raises(error):  # both stores autocommit: a refusal poisons nothing
+            conn.execute(statement, params)
+
+    other = "00000000-0000-4000-8000-000000000000"
+    refused(insert.format(n["false"]), (repo, advisory, "k1", other, None))  # a stored package
+    refused(insert.format(n["false"]), (repo, advisory, "k2", package, ""))  # a URL, not ''
+    refused(insert.format(n["false"]), (repo, advisory, "k3", None, "pkg:npm/example-lib"))
+    refused(insert.format(n["true"]), (repo, advisory, "k4", None, None))  # a fork of a package
+    refused(insert.format("NULL"), (repo, advisory, "k5", package, None))  # stated either way
+    if dialect == "sqlite":
+        refused(insert.format("2"), (repo, advisory, "k6", package, None))
+
+
+def test_the_finding_touch_covers_its_package_but_not_its_stamped_answer(
+    store: tuple[Any, str, type[Exception]],
+) -> None:
+    """The package, URL and fork marker are the finding's own record, so setting one touches
+    updated_at; a stamped current answer still doesn't."""
+    conn, dialect, _ = store
+    n = _names(dialect)
+    migrations.run_upgrades(conn, dialect)
+    mark = n["mark"]
+    conn.execute(
+        f"INSERT INTO {n['repository']} (url, public) VALUES ({mark}, {n['true']})",
+        ("https://example.com/r1",),
+    )
+    repo = conn.execute(f"SELECT id FROM {n['repository']}").fetchone()[0]
+    conn.execute(f"INSERT INTO {n['package']} (ecosystem, name) VALUES ('npm', 'example-lib')")
+    package = conn.execute(f"SELECT id FROM {n['package']}").fetchone()[0]
+    conn.execute(
+        f"INSERT INTO {n['finding']} (repository_id, fingerprint_algo, fingerprint, title,"
+        f" updated_at) VALUES ({mark}, 'sha256', 'a1', 't', '2026-01-01T00:00:00Z')",
+        (repo,),
+    )
+
+    def updated_at() -> str:
+        return str(conn.execute(f"SELECT updated_at FROM {n['finding']}").fetchone()[0])
+
+    stamped = updated_at()
+    conn.execute(f"UPDATE {n['finding']} SET current_state = 'resolved'")
+    assert updated_at() == stamped
+    for column, value in (
+        ("package_id", package),
+        ("purl", "pkg:npm/example-lib"),
+        ("fork", True if dialect == "postgres" else 1),
+    ):
+        # updated_at is not an own column the touch watches, so the reset stands
+        conn.execute(f"UPDATE {n['finding']} SET updated_at = '2026-01-01T00:00:00Z'")
+        assert updated_at() == stamped
+        conn.execute(f"UPDATE {n['finding']} SET {column} = {mark}", (value,))
+        assert updated_at() != stamped, column
 
 
 def test_a_failed_bootstrap_still_drops_the_test_database(
