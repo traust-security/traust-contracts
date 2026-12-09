@@ -388,7 +388,9 @@ def test_an_existing_finding_keeps_its_row_and_names_no_package_until_core_recor
     store: tuple[Any, str, type[Exception]], tmp_path: Path
 ) -> None:
     """0010 on a store that already holds findings: every row survives unchanged, records no
-    package and no package URL, and is not a fork (its identity was minted as an import)."""
+    package and no distribution, and is not a fork (its identity was minted as an import).
+    The finding stores no package URL: its type and name are the package's, and its
+    qualifiers stay in the artifact."""
     conn, dialect, _ = store
     n = _names(dialect)
     upgrades, script = _through(conn, dialect, tmp_path, "0010_finding_package")
@@ -411,13 +413,29 @@ def test_an_existing_finding_keeps_its_row_and_names_no_package_until_core_recor
     after = conn.execute(f"SELECT * FROM {n['finding']}").fetchall()
     assert [row[:-3] for row in after] == before
     assert [tuple(row[-3:]) for row in after] == [(None, None, False)]
+    assert _columns(conn, dialect, "finding")[-3:] == ["package_id", "distribution", "fork"]
+    assert "purl" not in _columns(conn, dialect, "finding")
+
+
+def _columns(conn: Any, dialect: str, table: str) -> list[str]:
+    if dialect == "sqlite":
+        return [row[1] for row in conn.execute(f"PRAGMA table_info({table})")]
+    return [
+        row[0]
+        for row in conn.execute(
+            "SELECT column_name FROM information_schema.columns"
+            " WHERE table_schema = 'traust' AND table_name = %s ORDER BY ordinal_position",
+            (table,),
+        )
+    ]
 
 
 def test_a_fork_and_an_import_of_one_package_are_two_findings_naming_it(
     store: tuple[Any, str, type[Exception]],
 ) -> None:
-    """A finding records its package (the one package row per ecosystem and name) and, where
-    known, its package URL; the fork marker tells a fork's finding from the import's."""
+    """A finding records its package (the one package row per ecosystem and name), a distro
+    package's distribution (the package URL namespace the package's name leaves out), and
+    the fork marker that tells a fork's finding from the import's."""
     conn, dialect, error = store
     n = _names(dialect)
     migrations.run_upgrades(conn, dialect)
@@ -427,25 +445,28 @@ def test_a_fork_and_an_import_of_one_package_are_two_findings_naming_it(
         ("https://example.com/r1",),
     )
     repo = conn.execute(f"SELECT id FROM {n['repository']}").fetchone()[0]
-    conn.execute(f"INSERT INTO {n['advisory']} (identifier) VALUES ('CVE-2026-0101')")
+    conn.execute(f"INSERT INTO {n['advisory']} (identifier) VALUES ('CVE-2099-0101')")
     advisory = conn.execute(f"SELECT id FROM {n['advisory']}").fetchone()[0]
-    conn.execute(f"INSERT INTO {n['package']} (ecosystem, name) VALUES ('npm', 'example-lib')")
+    conn.execute(f"INSERT INTO {n['package']} (ecosystem, name) VALUES ('rpm', 'libexample')")
     package = conn.execute(f"SELECT id FROM {n['package']}").fetchone()[0]
     insert = (
         f"INSERT INTO {n['finding']} (repository_id, advisory_id, advisory_match,"
-        " fingerprint_algo, fingerprint, title, package_id, purl, fork)"
+        " fingerprint_algo, fingerprint, title, package_id, distribution, fork)"
         f" VALUES ({mark}, {mark}, 'confirmed', 'exposure-v1', {mark}, 't', {mark}, {mark}, {{}})"
     )
-    conn.execute(
-        insert.format(n["false"]), (repo, advisory, "import", package, "pkg:npm/example-lib")
-    )
-    conn.execute(insert.format(n["true"]), (repo, advisory, "fork", package, None))
+    imported, forked = insert.format(n["false"]), insert.format(n["true"])
+    # one package row, two distributions' packages and a fork: three findings
+    conn.execute(imported, (repo, advisory, "a-import", package, "vendor-a"))
+    conn.execute(imported, (repo, advisory, "b-import", package, "vendor-b"))
+    conn.execute(forked, (repo, advisory, "fork", package, None))
     rows = conn.execute(
-        f"SELECT fingerprint, package_id, purl, fork FROM {n['finding']} ORDER BY fingerprint"
+        f"SELECT fingerprint, package_id, distribution, fork FROM {n['finding']}"
+        " ORDER BY fingerprint"
     ).fetchall()
     assert [tuple(row) for row in rows] == [
+        ("a-import", package, "vendor-a", False),
+        ("b-import", package, "vendor-b", False),
         ("fork", package, None, True),
-        ("import", package, "pkg:npm/example-lib", False),
     ]
 
     def refused(statement: str, params: tuple) -> None:
@@ -453,12 +474,12 @@ def test_a_fork_and_an_import_of_one_package_are_two_findings_naming_it(
             conn.execute(statement, params)
 
     other = "00000000-0000-4000-8000-000000000000"
-    refused(insert.format(n["false"]), (repo, advisory, "k1", other, None))  # a stored package
-    refused(insert.format(n["false"]), (repo, advisory, "k2", package, ""))  # a URL, not ''
-    for i, blank in enumerate((" ", "\t", " pkg:npm/example-lib", "pkg:npm/example lib")):
-        refused(insert.format(n["false"]), (repo, advisory, f"w{i}", package, blank))
-    refused(insert.format(n["false"]), (repo, advisory, "k3", None, "pkg:npm/example-lib"))
-    refused(insert.format(n["true"]), (repo, advisory, "k4", None, None))  # a fork of a package
+    refused(imported, (repo, advisory, "k1", other, None))  # a stored package
+    refused(imported, (repo, advisory, "k2", package, ""))  # a namespace, not ''
+    for i, blank in enumerate((" ", "\t", " vendor-a", "vendor a", "vendor-a\n")):
+        refused(imported, (repo, advisory, f"w{i}", package, blank))  # one PURL segment
+    refused(imported, (repo, advisory, "k3", None, "vendor-a"))  # a distribution's package
+    refused(forked, (repo, advisory, "k4", None, None))  # a fork of a package
     refused(insert.format("NULL"), (repo, advisory, "k5", package, None))  # stated either way
     if dialect == "sqlite":
         refused(insert.format("2"), (repo, advisory, "k6", package, None))
@@ -467,9 +488,9 @@ def test_a_fork_and_an_import_of_one_package_are_two_findings_naming_it(
 def test_a_package_backfill_writes_the_row_once_and_keeps_the_writers_stamp(
     store: tuple[Any, str, type[Exception]],
 ) -> None:
-    """The package, URL and fork marker are set at insert; no touch trigger watches them, so
-    a writer setting them on an existing row (a backfill) stamps updated_at itself, in the
-    same statement, and no trigger writes the row again."""
+    """The package, distribution and fork marker are set at insert; no touch trigger watches
+    them, so a writer setting them on an existing row (a backfill) stamps updated_at itself,
+    in the same statement, and no trigger writes the row again."""
     conn, dialect, _ = store
     n = _names(dialect)
     migrations.run_upgrades(conn, dialect)
@@ -479,7 +500,7 @@ def test_a_package_backfill_writes_the_row_once_and_keeps_the_writers_stamp(
         ("https://example.com/r1",),
     )
     repo = conn.execute(f"SELECT id FROM {n['repository']}").fetchone()[0]
-    conn.execute(f"INSERT INTO {n['package']} (ecosystem, name) VALUES ('npm', 'example-lib')")
+    conn.execute(f"INSERT INTO {n['package']} (ecosystem, name) VALUES ('rpm', 'libexample')")
     package = conn.execute(f"SELECT id FROM {n['package']}").fetchone()[0]
     conn.execute(
         f"INSERT INTO {n['finding']} (repository_id, fingerprint_algo, fingerprint, title,"
@@ -509,13 +530,13 @@ def test_a_package_backfill_writes_the_row_once_and_keeps_the_writers_stamp(
     stamped = updated_at()
     fork = True if dialect == "postgres" else 1
     conn.execute(
-        f"UPDATE {n['finding']} SET package_id = {mark}, purl = {mark}, fork = {mark}",
-        (package, "pkg:npm/example-lib", fork),
+        f"UPDATE {n['finding']} SET package_id = {mark}, distribution = {mark}, fork = {mark}",
+        (package, "vendor-a", fork),
     )
     assert updated_at() == stamped  # no trigger stamped it: the writer owns the stamp
     conn.execute(
-        f"UPDATE {n['finding']} SET purl = {mark}, updated_at = '2026-02-01T00:00:00Z'",
-        ("pkg:npm/example-lib?arch=noarch",),
+        f"UPDATE {n['finding']} SET distribution = {mark}, updated_at = '2026-02-01T00:00:00Z'",
+        ("vendor-b",),
     )
     assert updated_at().startswith("2026-02-01")
 

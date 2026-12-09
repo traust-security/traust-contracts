@@ -223,22 +223,33 @@ matching recipes remain ambiguous, not merged or ranked.
 
 ## A finding's package and fork marker
 
-A finding records its package when it is filed (upgrade `0010_finding_package`):
-`finding.package_id`, the one `package` row for its ecosystem and name in traust-core's
-canonical form, and `finding.purl`, its package URL where the filing states one, in
-traust-core's canonical form without a version (the finding spans versions). traust-core's
-intake writes both from the report's `finding.dependency` block, the block that already mints
-the exposure fingerprint, so matching a vendor's CSAF/VEX product by package URL or CPE reads
-the finding's own row. Two packages hit by one advisory in one repository stay two findings.
+A finding records its package when it is filed (upgrade `0010_finding_package`), which is
+the un-hashed rest of its exposure identity beside `advisory_id`:
+
+- `finding.package_id`: the one `package` row for its ecosystem and name, in traust-core's
+  canonical form. Two packages hit by one advisory in one repository stay two findings.
+- `finding.distribution`: for a distro package (rpm, deb, apk), its package URL's namespace,
+  which the package's name leaves out, so `pkg:rpm/vendor-a/x` and `pkg:rpm/vendor-b/x` share
+  one `package` row but are two findings. NULL for every other type (its namespace is part of
+  the name: a Maven group, an npm scope) and for a filing that stated no package URL.
+- `finding.fork`: the filing's `finding.dependency.fork` (below).
+
+The finding stores no package URL. A vendor's CSAF/VEX product matches a finding's package
+by the URL's type, namespace and name, which derive from the package and the distribution.
+Qualifiers (an architecture, a distro release, a classifier) are not matched; when several
+of a vendor's products match, the highest score is selected. The row's full `dependency.purl`
+stays in the artifact. traust-core's intake writes the three columns from the report's
+`finding.dependency` block, the block that already mints the exposure fingerprint.
 
 `finding.dependency.fork` (report, vuln-findings, adapter-result and `not_affected` entries,
 which share the block) is `true` when the dependency is forked or vendored code kept in the
 repository, not an imported package: `module` and `ecosystem` name the upstream it was copied
-from. The store keeps it as `finding.fork`. traust-core's finding identity includes it and its
-prepared triage items carry it, so a repository that forks a package and also imports it gets
-two findings for one advisory: the fork's fix is a change to the copy, the import's a version
-bump. A package URL and the fork marker need a package; existing rows record no package and
-are not forks, since their identity was minted as an import.
+from. traust-core's finding identity includes it, its rebaseline ladder never moves a fork's
+finding onto an import's, and its prepared triage items carry it. So a repository that forks a
+package and also imports it gets two findings for one advisory: the fork's fix is a change to
+the copy, the import's a version bump. A distribution and the fork marker need a package;
+existing rows record no package and are not forks, since their identity was minted as an
+import.
 
 - **A fork names its upstream.** With `fork: true` the block requires `ecosystem` and a
   nonblank `module`, the package the finding is recorded against.

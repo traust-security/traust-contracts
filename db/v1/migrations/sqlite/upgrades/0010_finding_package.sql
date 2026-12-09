@@ -1,27 +1,26 @@
--- The finding's package, recorded when it is filed: the one package row for its ecosystem
--- and name in core's canonical form (package_id), its package URL where the filing states
--- one (purl: core's canonical PURL without a version, since the finding spans versions; a
--- canonical PURL percent-encodes whitespace, so a blank or whitespace-bearing value is
--- refused), and
--- fork: the dependency is forked or vendored code, not an imported package (the report's
--- finding.dependency.fork). Written by core's intake from the report's finding.dependency
--- block (advisory, ecosystem, module, purl, fork), the same block that mints the exposure
--- fingerprint; read by core's vendor CVSS selection (a vendor's CSAF/VEX product matched by
--- package URL or CPE), its finding identity and its prepared triage items. A fork and an
--- import of one package hit by one advisory in one repository are two findings: their
--- fixes differ. A package URL and the fork marker need a package. Existing rows record no
--- package and are not forks (their identity was minted as an import); core's data channel
--- records the package of those whose report states one. Additive only, so an unattended
+-- The finding's package and the rest of its exposure identity, un-hashed, recorded when it is
+-- filed: package_id (the one package row for its ecosystem and name), distribution (a distro
+-- package's - rpm, deb, apk - package URL namespace, which the package's name leaves out:
+-- pkg:rpm/vendor-a/x and pkg:rpm/vendor-b/x share one package row; NULL for every other type,
+-- whose namespace is part of the name, and for a filing that stated no package URL) and fork
+-- (forked or vendored code kept in the repository, not an imported package: the report's
+-- finding.dependency.fork). A fork and an import of one package hit by one advisory are two
+-- findings. Written by core's intake from the report's finding.dependency block; read by its
+-- vendor CVSS selection (a vendor product matches on the package URL's type, namespace and
+-- name, derived from the package and the distribution; qualifiers stay in the artifact), its
+-- rebaseline ladder and its prepared triage items. A distribution and the fork marker need a
+-- package; a distribution is one PURL segment (no whitespace). Existing rows record no package
+-- and are not forks (their identity was minted as an import). Additive only, so an unattended
 -- upgrade applies it. The columns are set at insert; finding_touch doesn't watch them, so a
 -- writer that sets them on an existing row stamps updated_at in the same statement.
 ALTER TABLE finding
     ADD COLUMN package_id TEXT REFERENCES package(id) ON DELETE RESTRICT;
 
 ALTER TABLE finding
-    ADD COLUMN purl TEXT CHECK (
-        purl IS NULL OR (
-            purl <> ''
-            AND purl NOT GLOB ('*[' || char(9, 10, 11, 12, 13, 32) || ']*')
+    ADD COLUMN distribution TEXT CHECK (
+        distribution IS NULL OR (
+            distribution <> ''
+            AND distribution NOT GLOB ('*[' || char(9, 10, 11, 12, 13, 32) || ']*')
             AND package_id IS NOT NULL
         )
     );
