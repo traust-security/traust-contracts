@@ -429,12 +429,14 @@ def test_a_statement_carries_nothing_unknown(
 
 
 # A fictional vendor's CSAF/VEX score that covers twelve products, two of which matched the
-# finding's package: a relationship product (a package that is a component of a platform) and
-# a platform leaf with its own CPE, plus the package and platform the relationship names. The
-# view carries only those, and the count; the other ten stay in Core's stored authority build.
+# finding's package: the package as a component of two platforms, each a relationship product
+# whose component end carries the package URL. The view carries those, the package and the two
+# platforms they name (each identified by its CPE alone), and the count; the other products
+# stay in Core's stored authority build.
 WIDGET = "example-platform-2:example-widget-0:1.4.2-1.noarch"
 SUITE = "example-suite-3"
 PACKAGE = "example-widget-0:1.4.2-1.noarch"
+ON_SUITE = f"{SUITE}:{PACKAGE}"
 PLATFORM = "example-platform-2"
 SCORED_COUNT = 12
 
@@ -462,9 +464,10 @@ SCOPED = {
     "document": "csaf:CVE-2026-0001",
     "publisher": {"name": "Example Vendor Product Security", "namespace": "https://vendor.example"},
     "product_scope": {
-        "matched": [WIDGET, SUITE],
+        "matched": [WIDGET, ON_SUITE],
         "products": {
             WIDGET: _related("default_component_of", PACKAGE, PLATFORM),
+            ON_SUITE: _related("default_component_of", PACKAGE, SUITE),
             SUITE: _leaf(cpe="cpe:2.3:a:example:suite:3:*:*:*:*:*:*:*"),
             PACKAGE: _leaf(purl="pkg:rpm/example/example-widget@1.4.2-1?arch=noarch"),
             PLATFORM: _leaf(cpe="cpe:/a:example:platform:2"),
@@ -504,6 +507,27 @@ def test_a_vendor_statement_carries_its_matched_products_and_the_scored_count(
     validator: Draft202012Validator, document: dict[str, Any]
 ) -> None:
     validator.validate(_scoped(document))
+
+
+def _package_url(products: dict[str, Any], product_id: str) -> str | None:
+    """The package URL a product names for a match: its own, else its component end's (a
+    relationship's `product_reference`), never a platform's or a CPE."""
+    product = products[product_id]
+    if product["purl"] is not None:
+        return str(product["purl"])
+    relationship = product["relationship"]
+    return _package_url(products, relationship["product_reference"]) if relationship else None
+
+
+def test_each_matched_fixture_product_names_the_finding_s_package() -> None:
+    """Core matches a scored product by a package URL, its own or its component end's, never
+    by a CPE: a fixture's matched product names the finding's package, so the valid cases are
+    reports Core can produce."""
+    scope = SCOPED["product_scope"]
+    assert isinstance(scope, dict)
+    for product_id in scope["matched"]:
+        purl = _package_url(scope["products"], product_id)
+        assert purl is not None and purl.startswith("pkg:rpm/example/example-widget@"), product_id
 
 
 def test_a_vendor_statement_that_matched_nothing_is_kept_with_its_count(

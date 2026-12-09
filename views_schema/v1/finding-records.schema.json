@@ -1705,7 +1705,7 @@
     },
     "cvss_product_scope": {
       "type": "object",
-      "description": "The part of a vendor CSAF/VEX score's product scope that bears on the finding, as its document's product tree states it, each product once: the scored products that matched the finding's package, every product they name by id with its identifiers and the relationship that defines it, and how many products the score covers. The full scope stays in Core's stored authority build, never in a view. A score that matched nothing has no products, only its count: it is kept but never selected. The match is against the finding's package, so every occurrence and container row of the finding shares one scope: a row's selection for its image picks among the matched products by their relationships' platform, and anything that needs an unmatched product reads Core's stored authority build, never a view's `authority_scores`.",
+      "description": "The part of a vendor CSAF/VEX score's product scope that bears on the finding, as its document's product tree states it, each product once: the scored products that matched the finding's package, every product they name by id with its identifiers and the relationship that defines it, and how many products the score covers. The full scope stays in Core's stored authority build, never in a view. A score that matched nothing has no products, only its count: it is kept but never selected. The match is against the finding's package (its type, namespace and name, so one distribution's package is never another's), so every occurrence and container row of the finding shares one scope: a row's selection for its image picks among the matched products by their relationships' platform, and anything that needs an unmatched product reads Core's stored authority build, never a view's `authority_scores`.",
       "properties": {
         "matched": {
           "type": "array",
@@ -1714,7 +1714,7 @@
             "type": "string",
             "minLength": 1
           },
-          "description": "The CSAF product ids the score lists (`scores[].products`) whose package URL or CPE matched the finding's package, each a key of `products`; empty when none did. Which products match is Core's selection, never either relationship end alone."
+          "description": "The CSAF product ids the score lists (`scores[].products`) whose package URL or CPE matched the finding's package, each a key of `products`; empty when none did. A package URL matches only with the finding's type, namespace and name, so one distribution's package never matches another's of the same name (`pkg:rpm/vendor-a/x` is not `pkg:rpm/vendor-b/x`), and a finding never spans two distributions: its package identity carries the package URL's namespace where the URL has one. Which products match is Core's selection, never either relationship end alone."
         },
         "products": {
           "type": "object",

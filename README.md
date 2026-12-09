@@ -527,7 +527,12 @@ a matched product; a vendor's CVE-wide statement (`product_scope: null`) can sti
 by the normal order. The match is against the finding's package, so every occurrence and
 container row of the finding shares one scope: a row's selection for its image picks among the
 matched products by their relationships' platform, and anything that needs an unmatched product
-reads traust-core's stored authority build, never a view's `authority_scores`. That every id
+reads traust-core's stored authority build, never a view's `authority_scores`. A product's
+package URL matches the finding's only with the same type, namespace and name, so a
+distribution's package never takes another distribution's score: `pkg:rpm/vendor-a/x` never
+matches `pkg:rpm/vendor-b/x`, though the two share the name `x`. A finding therefore never spans
+two distributions: its package identity carries the package URL's namespace where the URL has
+one, and the same name from another distribution is another finding. That every id
 resolves, that `products` names nothing else, that `scored_count` is
 at least the matched count, and whether a scored product matches the finding's package (never
 either relationship end alone), are traust-core's. Each identifier is null when the tree gives
