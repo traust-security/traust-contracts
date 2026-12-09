@@ -18,11 +18,22 @@ them in the PR description:
 1. **Is it a fact or a derivation?** If a value can be computed from what's
    already stored (e.g. `publication_revision` = `ORDER BY kind, created_at`),
    it doesn't get a column. Derivations live in the services that read them.
+   Store events (a person's decision, an outside observation) and facts a hash
+   hides; compute everything else. "Recomputing gives the wrong answer later"
+   means an input is unstable: fix the input (append-only guards, a versioned
+   recipe), don't cache the output. Rows that collide on identity need a
+   sharper fingerprint (a stacked child of the base), not a table recording
+   which row matched which finding.
 2. **Is there a named producer?** A concept exists when a producer emits it —
    a merged producer, not a planned one. If the only producer is an unmerged
    PR, the column waits (`schema-concepts-need-producers`).
-3. **Does core already do this work?** Check before modeling: if traust-core's
-   service layer already derives it (e.g. `SqlSpendEventRepository`
+3. **Does it already exist, or does core already do this work?** Check before
+   modeling. List the tables, columns and artifact fields that already carry
+   the concept, and the domain that owns it: a package's identity belongs to
+   `package`, a row's stated dependency to its report artifact, a fork signal
+   to the code facts. Join to the owner or extend it there; a copy on another
+   table (a package's purl copied onto `finding`) is a second source that drifts. If
+   traust-core's service layer already derives it (e.g. `SqlSpendEventRepository`
    `.sum_by(REPOSITORY)` joins `run_order` for repository attribution), a
    stored copy needs a *hot-path reader* to justify itself — a dashboard
    query is not one.
