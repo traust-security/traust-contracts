@@ -597,6 +597,8 @@ def test_a_fork_and_an_import_of_one_package_are_two_findings_naming_it(
     refused(imported, (repo, advisory, "k2", package, ""))  # a namespace, not ''
     for i, blank in enumerate((" ", "\t", " vendor-a", "vendor a", "vendor-a\n")):
         refused(imported, (repo, advisory, f"w{i}", package, blank))  # one PURL segment
+    for i, nested in enumerate(("vendor-a/extra", "/vendor-a", "vendor-a/")):
+        refused(imported, (repo, advisory, f"s{i}", package, nested))  # a segment, not a path
     refused(imported, (repo, advisory, "k3", None, "vendor-a"))  # a distribution's package
     refused(forked, (repo, advisory, "k4", None, None))  # a fork of a package
     refused(insert.format("NULL"), (repo, advisory, "k5", package, None))  # stated either way

@@ -236,10 +236,19 @@ the un-hashed rest of its exposure identity beside `advisory_id`:
 
 The finding stores no package URL. A vendor's CSAF/VEX product matches a finding's package
 by the URL's type, namespace and name, which derive from the package and the distribution.
-Qualifiers (an architecture, a distro release, a classifier) are not matched; when several
-of a vendor's products match, the highest score is selected. The row's full `dependency.purl`
-stays in the artifact. traust-core's intake writes the three columns from the report's
-`finding.dependency` block, the block that already mints the exposure fingerprint.
+Qualifiers (an architecture, a distro release, a classifier) are not matched. Among a vendor's
+products that match the finding, the finding's selection takes the highest score; a container
+row still selects among those matched products by their relationships' platform (*Insight view
+contracts*, below). The row's full `dependency.purl` stays in the artifact.
+
+- **Types that share an ecosystem are one package.** `package` is keyed by ecosystem and name,
+  so purl types that name one ecosystem (`docker` and `oci`; `github` and `githubactions`) are
+  one package here, and a matcher treats those types as one.
+- **The writer owns the cross-table rules.** traust-core's intake, the sole writer, sets
+  `distribution` only for a package whose ecosystem is rpm, deb or apk, and writes the three
+  columns from the report's `finding.dependency` block, the block that already mints the
+  exposure fingerprint. The store checks only what one row can: a distribution or a fork needs
+  a package, and a distribution is one PURL segment (no whitespace, no `/`).
 
 `finding.dependency.fork` (report, vuln-findings, adapter-result and `not_affected` entries,
 which share the block) is `true` when the dependency is forked or vendored code kept in the

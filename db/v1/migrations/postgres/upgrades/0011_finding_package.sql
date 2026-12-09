@@ -9,13 +9,13 @@
 -- vendor CVSS selection (a vendor product matches on the package URL's type, namespace and
 -- name, derived from the package and the distribution; qualifiers stay in the artifact), its
 -- rebaseline ladder and its prepared triage items. A distribution and the fork marker need a
--- package; a distribution is one PURL segment (no whitespace). Existing rows record no package
--- and are not forks (their identity was minted as an import). Additive only, so an unattended
--- upgrade applies it. The columns are set at insert; finding_touch doesn't watch them, so a
--- writer that sets them on an existing row stamps updated_at in the same statement.
+-- package; a distribution is one PURL segment (no whitespace, no '/'). Existing rows record no
+-- package and are not forks (their identity was minted as an import). Additive only, so an
+-- unattended upgrade applies it. The columns are set at insert; finding_touch doesn't watch
+-- them, so a writer that sets them on an existing row stamps updated_at in the same statement.
 ALTER TABLE traust.finding
     ADD COLUMN package_id UUID REFERENCES traust.package(id) ON DELETE RESTRICT,
-    ADD COLUMN distribution TEXT CHECK (distribution ~ '^\S+$'),
+    ADD COLUMN distribution TEXT CHECK (distribution ~ '^[^\s/]+$'),
     ADD COLUMN fork BOOLEAN NOT NULL DEFAULT FALSE,
     ADD CONSTRAINT chk_finding_package_facts CHECK (
         package_id IS NOT NULL OR (distribution IS NULL AND NOT fork)

@@ -9,10 +9,10 @@
 -- vendor CVSS selection (a vendor product matches on the package URL's type, namespace and
 -- name, derived from the package and the distribution; qualifiers stay in the artifact), its
 -- rebaseline ladder and its prepared triage items. A distribution and the fork marker need a
--- package; a distribution is one PURL segment (no whitespace). Existing rows record no package
--- and are not forks (their identity was minted as an import). Additive only, so an unattended
--- upgrade applies it. The columns are set at insert; finding_touch doesn't watch them, so a
--- writer that sets them on an existing row stamps updated_at in the same statement.
+-- package; a distribution is one PURL segment (no whitespace, no '/'). Existing rows record no
+-- package and are not forks (their identity was minted as an import). Additive only, so an
+-- unattended upgrade applies it. The columns are set at insert; finding_touch doesn't watch
+-- them, so a writer that sets them on an existing row stamps updated_at in the same statement.
 ALTER TABLE finding
     ADD COLUMN package_id TEXT REFERENCES package(id) ON DELETE RESTRICT;
 
@@ -20,7 +20,7 @@ ALTER TABLE finding
     ADD COLUMN distribution TEXT CHECK (
         distribution IS NULL OR (
             distribution <> ''
-            AND distribution NOT GLOB ('*[' || char(9, 10, 11, 12, 13, 32) || ']*')
+            AND distribution NOT GLOB ('*[' || char(9, 10, 11, 12, 13, 32, 47) || ']*')
             AND package_id IS NOT NULL
         )
     );
