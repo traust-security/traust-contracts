@@ -32,6 +32,15 @@ order still marked `leased`. Let that lease expire and reclaim it; the new
 claim issues a positive generation. Historical completions have no recorded
 `completed_by` worker and cannot be replayed as that worker.
 
+## Stores built from an unmerged pin
+
+The channel's promises (immutable, gapless, data-preserving) cover scripts merged here. A
+consumer that pins an unmerged contracts commit, such as a draft pull request's branch, can
+stamp a script the merged channel renames, renumbers or never ships. The runner then refuses
+the store as drift at open, naming the stamp; it never applies the merged channel over it.
+Such a store is a development store: recreate it from the merged pair, and never repair or
+re-stamp it by hand.
+
 ## Rolling back
 
 There is no database rollback, by design. A deployment rolls back by

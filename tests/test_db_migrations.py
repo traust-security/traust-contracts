@@ -876,6 +876,18 @@ def test_destructive_work_inside_a_literal_is_still_destructive(tmp_path: Path) 
         migrations.pending_upgrades("sqlite", {}, root=root)
 
 
+def test_a_store_stamped_by_an_unmerged_pin_refuses_rather_than_upgrades() -> None:
+    """A draft pin once numbered the finding's package 0010; the merged channel ships
+    0010_artifact_role_report there. A store carrying the draft's stamp is drift: the runner
+    refuses it at planning, naming the stamp, and plans nothing over it."""
+    for dialect in ("sqlite", "postgres"):
+        shipped = {path.stem: _sha256(path) for path in migrations.upgrade_files(dialect)}
+        stamps = {name: sha for name, sha in shipped.items() if name < "0010"}
+        stamps["0010_finding_package"] = "0" * 64
+        with pytest.raises(migrations.MigrationError, match="0010_finding_package"):
+            migrations.pending_upgrades(dialect, stamps)
+
+
 def test_a_stamp_that_is_not_an_upgrades_name_refuses(tmp_path: Path) -> None:
     """The stamp table is the channel's bookkeeping: a name that is not an
     upgrade's refuses as such - never a ValueError, never silently ahead."""
