@@ -1279,8 +1279,12 @@ def test_a_0009_repair_whose_re_stamp_fails_leaves_the_store_as_it_was(
     _on_superseded_0009(conn, dialect, tmp_path)
     if dialect == "sqlite":
         inject = [
-            "CREATE TRIGGER test_refuse_stamp BEFORE UPDATE ON db_upgrade WHEN EXISTS"
-            " (SELECT 1 FROM sqlite_master WHERE name = 'artifact_role_report_only_insert')"
+            # every repair statement: both report-only triggers and the rowid guard
+            "CREATE TRIGGER test_refuse_stamp BEFORE UPDATE ON db_upgrade WHEN"
+            " (SELECT count(*) FROM sqlite_master WHERE name IN"
+            " ('artifact_role_report_only_insert', 'artifact_role_report_only_update')) = 2"
+            " AND EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'artifact_reject_update'"
+            " AND sql LIKE '%NEW.rowid IS NOT OLD.rowid%')"
             f" BEGIN SELECT RAISE(ABORT, '{marker}'); END"
         ]
         lift = ["DROP TRIGGER test_refuse_stamp"]
