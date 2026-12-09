@@ -196,7 +196,12 @@
       "properties": {
         "dependency": {
           "$ref": "#/$defs/finding/properties/dependency",
-          "description": "The match, in the finding.dependency shape: advisory, module, ecosystem, installed_version, and the classification and impact_artifact that eliminate it."
+          "description": "The match, in the finding.dependency shape: advisory, module, ecosystem, installed_version, and the classification and impact_artifact that eliminate it. Never a gap: an undetermined match is filed, never eliminated.",
+          "not": {
+            "required": [
+              "gap"
+            ]
+          }
         },
         "reference": {
           "type": "string",
@@ -977,6 +982,10 @@
           },
           "description": "Audit passes that independently surfaced this finding (dual-pass union-merge, harness >= 0.144.0). [1,2] = both passes; [2] = second pass only. Optional; single-pass reports omit it."
         },
+        "advisory_backed": {
+          "type": "boolean",
+          "description": "The finding is an advisory-backed match: a published advisory (CVE, GHSA or other OSV id) matched to a dependency, package or image by a deterministic scanner, filed as a finding. Such a finding carries `dependency`, and its severity follows the selected authority's vector. Set by the producer that files the match; absent on a finding the audit found in the code itself."
+        },
         "dependency": {
           "type": "object",
           "description": "Supply-chain provenance for a dependency finding, so the finding is SELF-DESCRIBING and does not depend on a sibling impact-analysis artifact resolving by relative path. Required once findings live in object storage, and the join key for consumers that build their own database rather than reading the local SQLite projection. Optional; present when origin is 'impact-analysis' or the finding is otherwise advisory-derived.",
@@ -1052,6 +1061,37 @@
             "impact_artifact": {
               "type": "string",
               "description": "Reference to the impact-analysis artifact this was routed from. A provenance pointer, NOT the source of truth \u2014 the fields above stand alone if it cannot be resolved."
+            },
+            "gap": {
+              "type": "string",
+              "enum": [
+                "undetermined"
+              ],
+              "description": "Why a filed match stands although its impact row's classification (version_not_in_range or not_imported) would eliminate it: undetermined, because the evidence doesn't settle it \u2014 the sources' affected ranges disagree on the installed version, the advisory's other ecosystems have no coverage rule so absence is unproven, or the row's verdict contradicts the in-range installed version. Never on a not_affected entry. Written by the producer that files the match (traust-core's adjudicator)."
+            }
+          },
+          "dependentSchemas": {
+            "gap": {
+              "required": [
+                "classification",
+                "impact_artifact"
+              ],
+              "properties": {
+                "impact_artifact": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "classification": {
+                  "anyOf": [
+                    {
+                      "const": "version_not_in_range"
+                    },
+                    {
+                      "const": "not_imported"
+                    }
+                  ]
+                }
+              }
             }
           }
         }

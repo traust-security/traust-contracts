@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import Field, field_validator
+from typing import Literal
+
+from pydantic import Field, field_validator, model_validator
 
 from traust_contracts.v1.enums import (
     Assurance,
@@ -13,7 +15,7 @@ from traust_contracts.v1.enums import (
     Severity,
     Validity,
 )
-from traust_contracts.v1.models._base import ContractModel
+from traust_contracts.v1.models._base import ContractModel, CrossFieldModel
 from traust_contracts.v1.timestamps import IsoTimestamp
 
 
@@ -66,7 +68,10 @@ class Disposition(ContractModel):
     severity_override: SeverityOverride | None = None
 
 
-class DependencyProvenance(ContractModel):
+_ELIMINATING = frozenset({"version_not_in_range", "not_imported"})
+
+
+class DependencyProvenance(CrossFieldModel):
     """Supply-chain provenance for a dependency finding —
     report.schema.json#/$defs/finding/properties/dependency.
 
@@ -87,6 +92,7 @@ class DependencyProvenance(ContractModel):
             "evidence_level",
             "classification",
             "impact_artifact",
+            "gap",
         }
     )
 
@@ -100,6 +106,19 @@ class DependencyProvenance(ContractModel):
     evidence_level: str | None = None
     classification: Classification | None = None
     impact_artifact: str | None = None
+    # an out-of-range or not-imported row that doesn't settle the filed match (schema `gap`)
+    gap: Literal["undetermined"] | None = None
+
+    @model_validator(mode="after")
+    def _gap_beside_an_eliminating_row(self) -> DependencyProvenance:
+        if self.gap is not None and (
+            str(self.classification) not in _ELIMINATING or not (self.impact_artifact or "").strip()
+        ):
+            raise ValueError(
+                "gap marks a filed match whose impact row (impact_artifact) says "
+                "version_not_in_range or not_imported"
+            )
+        return self
 
 
 class Finding(ContractModel):
@@ -121,6 +140,7 @@ class Finding(ContractModel):
             "fingerprint",
             "fingerprint_algo",
             "effective_severity",
+            "advisory_backed",
             "dependency",
         }
     )
@@ -157,4 +177,5 @@ class Finding(ContractModel):
     fingerprint_algo: str | None = None
     effective_severity: Severity | None = None
     passes: list[int] = Field(default_factory=list)
+    advisory_backed: bool | None = Field(default=None, strict=True)
     dependency: DependencyProvenance | None = None
