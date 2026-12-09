@@ -35,6 +35,7 @@ SHIPPED = [
     "0008_finding_current_cvss_score",
     "0009_artifact_role",
     "0010_artifact_role_report",
+    "0011_advisory_append_only",
 ]
 # the next script after the shipped channel
 FUTURE = f"{len(SHIPPED) + 1:04d}_add_note"

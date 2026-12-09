@@ -221,6 +221,17 @@ on both SQLite and PostgreSQL. The existing unique `(repository_id,
 fingerprint_algo, fingerprint)` constraint remains the identity owner; multiple
 matching recipes remain ambiguous, not merged or ranked.
 
+## Append-only advisories
+
+`advisory` and `advisory_package` are append-only (upgrade `0011_advisory_append_only`): the
+standard reject-mutation guards refuse an update, a delete and (PostgreSQL) a truncate, as on
+`occurrence`, `artifact` and `sbom`. traust-core only inserts their rows (`get_or_add`, an
+`INSERT ... ON CONFLICT DO NOTHING`), so no write it makes changes. A reader can then trust a
+row as recorded at its `created_at`: an alias's canonical advisory and an advisory's package
+links never move after a report was admitted, which traust-core's computed report-row identity
+reads (D31). A correction or merge of these rows (a feed fix, a case-fold of package names)
+lifts the guard inside its own upgrade transaction and restores it there.
+
 ## Attempt-scoped external references
 
 `finding_external_ref.assessment_id` optionally attributes an external link to one

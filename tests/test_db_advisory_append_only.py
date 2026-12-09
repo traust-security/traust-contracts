@@ -1,0 +1,213 @@
+"""advisory and advisory_package are append-only (upgrade 0011_advisory_append_only): the
+store refuses a rewrite of an alias's canonical advisory, a removed package link and a
+truncate, while traust-core's only write - get_or_add, an INSERT ... ON CONFLICT DO NOTHING -
+still records a new row and leaves a recorded one alone."""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from conftest import bootstrap_namespaces_sqlite
+
+from traust_contracts.v1 import migrations
+from traust_contracts.v1.ledger import sql as ledger_sql
+from traust_contracts.v1.ops import sql as ops_sql
+from traust_contracts.v1.storage import sql as storage_sql
+
+MODULES = (storage_sql, ops_sql, ledger_sql)
+SCRIPT = "0011_advisory_append_only"
+# its own database: test_db_migrations.py owns traust_migrations_test, and loadfile may run
+# the two files on different workers
+DATABASE = "traust_advisory_guards_test"
+
+
+@pytest.fixture(params=["sqlite", "postgres"])
+def store(request: pytest.FixtureRequest) -> Iterator[tuple[Any, str]]:
+    if request.param == "sqlite":
+        conn: Any = bootstrap_namespaces_sqlite(*MODULES)
+        conn.isolation_level = None
+        try:
+            yield conn, "sqlite"
+        finally:
+            conn.close()
+        return
+    import psycopg
+
+    dsn = request.getfixturevalue("postgres_dsn")
+    with psycopg.connect(dsn, autocommit=True) as admin:
+        admin.execute(f"DROP DATABASE IF EXISTS {DATABASE}")
+        admin.execute(f"CREATE DATABASE {DATABASE}")
+    try:
+        conn = psycopg.connect(dsn, autocommit=True, dbname=DATABASE)
+        try:
+            for module in MODULES:
+                for path in module.bootstrap_files("postgres"):
+                    for statement in module.bootstrap_statements("postgres", path):
+                        conn.execute(statement)
+            yield conn, "postgres"
+        finally:
+            conn.close()
+    finally:
+        with psycopg.connect(dsn, autocommit=True) as admin:
+            admin.execute(f"DROP DATABASE IF EXISTS {DATABASE}")
+
+
+def _t(dialect: str, table: str) -> str:
+    return table if dialect == "sqlite" else f"traust.{table}"
+
+
+def _m(dialect: str) -> str:
+    return "?" if dialect == "sqlite" else "%s"
+
+
+def _guard(dialect: str) -> type[Exception]:
+    if dialect == "sqlite":
+        return sqlite3.IntegrityError
+    import psycopg
+
+    return psycopg.errors.ObjectNotInPrerequisiteState  # traust.reject_mutation()
+
+
+def _feed(conn: Any, dialect: str) -> dict[str, Any]:
+    """A canonical advisory, an alias pointing at it, a second canonical, and a package link."""
+    m, t = _m(dialect), (lambda name: _t(dialect, name))
+    for identifier, alias_of in (
+        ("GHSA-aaaa-bbbb-cccc", None),
+        ("CVE-2099-0001", "GHSA-aaaa-bbbb-cccc"),
+        ("CVE-2099-0002", None),
+    ):
+        canonical = (
+            None
+            if alias_of is None
+            else conn.execute(
+                f"SELECT id FROM {t('advisory')} WHERE identifier = {m}", (alias_of,)
+            ).fetchone()[0]
+        )
+        conn.execute(
+            f"INSERT INTO {t('advisory')} (identifier, alias_of_id) VALUES ({m}, {m})",
+            (identifier, canonical),
+        )
+    ids = {
+        row[0]: row[1]
+        for row in conn.execute(f"SELECT identifier, id FROM {t('advisory')}").fetchall()
+    }
+    conn.execute(f"INSERT INTO {t('package')} (ecosystem, name) VALUES ('npm', 'example-lib')")
+    package = conn.execute(f"SELECT id FROM {t('package')}").fetchone()[0]
+    conn.execute(
+        f"INSERT INTO {t('advisory_package')} (advisory_id, package_id) VALUES ({m}, {m})",
+        (ids["GHSA-aaaa-bbbb-cccc"], package),
+    )
+    return {**ids, "package": package}
+
+
+def _refused(conn: Any, error: type[Exception], statement: str, params: tuple = ()) -> None:
+    with pytest.raises(error):  # both stores autocommit: a refusal poisons nothing
+        conn.execute(statement, params)
+
+
+def test_an_existing_feed_keeps_its_rows_when_the_guards_land(
+    store: tuple[Any, str], tmp_path: Path
+) -> None:
+    """0011 on a store that already holds advisories and package links changes no row."""
+    conn, dialect = store
+    shipped = {path.stem: path for path in migrations.upgrade_files(dialect)}
+    upgrades = tmp_path / dialect / "upgrades"
+    upgrades.mkdir(parents=True)
+    for name, path in shipped.items():
+        if name < SCRIPT:
+            (upgrades / path.name).write_bytes(path.read_bytes())
+    migrations.run_upgrades(conn, dialect, root=tmp_path)
+    _feed(conn, dialect)
+    tables = ("advisory", "advisory_package")
+    before = {
+        name: conn.execute(f"SELECT * FROM {_t(dialect, name)}").fetchall() for name in tables
+    }
+
+    (upgrades / shipped[SCRIPT].name).write_bytes(shipped[SCRIPT].read_bytes())
+    applied = migrations.run_upgrades(conn, dialect, root=tmp_path)
+
+    assert [(u.name, u.destructive) for u in applied] == [(SCRIPT, None)]
+    for name, rows in before.items():
+        assert conn.execute(f"SELECT * FROM {_t(dialect, name)}").fetchall() == rows, name
+
+
+def test_an_alias_never_moves_to_another_canonical_advisory(store: tuple[Any, str]) -> None:
+    """The rewrite a later feed would make (an alias re-pointed, a canonical renamed or given
+    a publication date) is refused, and so is removing an advisory."""
+    conn, dialect = store
+    migrations.run_upgrades(conn, dialect)
+    m, advisory, guard = _m(dialect), _t(dialect, "advisory"), _guard(dialect)
+    feed = _feed(conn, dialect)
+    _refused(
+        conn,
+        guard,
+        f"UPDATE {advisory} SET alias_of_id = {m} WHERE identifier = 'CVE-2099-0001'",
+        (feed["CVE-2099-0002"],),
+    )
+    _refused(
+        conn, guard, f"UPDATE {advisory} SET identifier = 'CVE-2099-0003' WHERE alias_of_id IS NULL"
+    )
+    _refused(conn, guard, f"UPDATE {advisory} SET published_at = '2099-01-01T00:00:00Z'")
+    _refused(conn, guard, f"DELETE FROM {advisory} WHERE identifier = 'CVE-2099-0002'")
+    if dialect == "postgres":
+        _refused(conn, guard, f"TRUNCATE {advisory} CASCADE")
+    canonical = conn.execute(
+        f"SELECT alias_of_id FROM {advisory} WHERE identifier = 'CVE-2099-0001'"
+    ).fetchone()[0]
+    assert canonical == feed["GHSA-aaaa-bbbb-cccc"]
+
+
+def test_a_package_link_is_never_removed_or_moved(store: tuple[Any, str]) -> None:
+    conn, dialect = store
+    migrations.run_upgrades(conn, dialect)
+    m, links, guard = _m(dialect), _t(dialect, "advisory_package"), _guard(dialect)
+    feed = _feed(conn, dialect)
+    _refused(conn, guard, f"DELETE FROM {links}")
+    _refused(conn, guard, f"UPDATE {links} SET advisory_id = {m}", (feed["CVE-2099-0002"],))
+    if dialect == "postgres":
+        _refused(conn, guard, f"TRUNCATE {links}")
+    assert conn.execute(f"SELECT count(*) FROM {links}").fetchone()[0] == 1
+
+
+def test_get_or_add_still_records_a_new_row_and_leaves_a_recorded_one(
+    store: tuple[Any, str],
+) -> None:
+    """traust-core's only write: an insert that does nothing on a conflict. A new advisory and
+    link are recorded; a retry of a recorded one is a no-op that changes nothing, and the
+    recorded row still refuses an update."""
+    conn, dialect = store
+    migrations.run_upgrades(conn, dialect)
+    m, advisory, links = _m(dialect), _t(dialect, "advisory"), _t(dialect, "advisory_package")
+    feed = _feed(conn, dialect)
+    before = conn.execute(f"SELECT * FROM {advisory} ORDER BY identifier").fetchall()
+    add_advisory = (
+        f"INSERT INTO {advisory} (identifier) VALUES ({m}) ON CONFLICT (identifier) DO NOTHING"
+    )
+    conn.execute(add_advisory, ("CVE-2099-0001",))  # recorded: nothing happens
+    assert conn.execute(f"SELECT * FROM {advisory} ORDER BY identifier").fetchall() == before
+    conn.execute(add_advisory, ("CVE-2099-0004",))  # new: recorded
+    add_link = (
+        f"INSERT INTO {links} (advisory_id, package_id) VALUES ({m}, {m})"
+        " ON CONFLICT (advisory_id, package_id) DO NOTHING"
+    )
+    conn.execute(add_link, (feed["GHSA-aaaa-bbbb-cccc"], feed["package"]))  # recorded
+    conn.execute(add_link, (feed["CVE-2099-0002"], feed["package"]))  # new
+    assert conn.execute(f"SELECT count(*) FROM {advisory}").fetchone()[0] == 4
+    assert conn.execute(f"SELECT count(*) FROM {links}").fetchone()[0] == 2
+    _refused(
+        conn,
+        _guard(dialect),
+        f"UPDATE {advisory} SET published_at = '2099-01-01T00:00:00Z' WHERE identifier = {m}",
+        ("CVE-2099-0004",),
+    )
+
+
+def test_0011_is_additive_so_an_unattended_upgrade_applies_it() -> None:
+    """Adding a guard drops nothing: the script declares no destructive work."""
+    for dialect in ("sqlite", "postgres"):
+        [script] = [u for u in migrations.pending_upgrades(dialect, {}) if u.name == SCRIPT]
+        assert script.destructive is None, dialect

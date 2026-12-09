@@ -1,0 +1,29 @@
+-- advisory and advisory_package become append-only: the standard reject-mutation guards (no
+-- update, no delete; SQLite has no truncate), as on occurrence, artifact and sbom. traust-core only ever
+-- inserts their rows (get_or_add: an INSERT ... ON CONFLICT DO NOTHING), so a guard changes
+-- no write it makes; it lets a reader trust that a row it reads is the row recorded at
+-- created_at, which traust-core's computed report-row identity relies on (D31 as restated
+-- 2026-12-09): an alias's canonical advisory and an advisory's package links, read as of a
+-- report's admission, are never rewritten later. The baseline's touch triggers stay; with no
+-- update admitted they never fire. A future correction or merge of these rows (a feed fix, a
+-- case-fold of package names) lifts the guard inside its own upgrade transaction and
+-- restores it there, as the channel allows. Additive only: no row changes.
+CREATE TRIGGER IF NOT EXISTS advisory_reject_update
+BEFORE UPDATE ON advisory BEGIN
+  SELECT RAISE(ABORT, 'advisory rows are append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS advisory_reject_delete
+BEFORE DELETE ON advisory BEGIN
+  SELECT RAISE(ABORT, 'advisory rows are append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS advisory_package_reject_update
+BEFORE UPDATE ON advisory_package BEGIN
+  SELECT RAISE(ABORT, 'advisory_package rows are append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS advisory_package_reject_delete
+BEFORE DELETE ON advisory_package BEGIN
+  SELECT RAISE(ABORT, 'advisory_package rows are append-only');
+END;
