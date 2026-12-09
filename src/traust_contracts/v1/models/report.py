@@ -4,14 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from pydantic import (
-    ConfigDict,
-    Field,
-    SerializerFunctionWrapHandler,
-    field_serializer,
-    field_validator,
-    model_validator,
-)
+from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from traust_contracts.v1.enums import ComponentTargetStrategy, RefKind, Severity
 from traust_contracts.v1.models._base import ContractModel
@@ -285,14 +278,6 @@ class NotAffectedEntry(ContractModel):
     def _a_fork_is_never_not_imported(self) -> NotAffectedEntry:
         self._check_fork()
         return self
-
-    @field_serializer("dependency", mode="wrap")
-    def _a_fork_is_never_dumped_not_imported(
-        self, value: DependencyProvenance, handler: SerializerFunctionWrapHandler
-    ) -> Any:
-        # an edit to the nested block never reaches the validator above; the dump checks again
-        self._check_fork()
-        return handler(value)
 
 
 class PeachInterface(ContractModel):

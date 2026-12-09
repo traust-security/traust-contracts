@@ -10,7 +10,6 @@ import json
 
 import pytest
 from pydantic import ValidationError
-from pydantic_core import PydanticSerializationError
 from storage_samples import sample
 from test_classifier_compatibility import _definition_validator, _finding
 from test_contracts import SCHEMA_DIR, _canonical_write_validator
@@ -190,26 +189,26 @@ def test_an_import_is_still_eliminated_as_not_imported() -> None:
     NotAffectedEntry.model_validate(entry)
 
 
-def test_a_nested_edit_never_serializes_a_fork_as_not_imported() -> None:
-    """The parent's rule binds at dump, so an edit to the nested block that the parent
-    validator never sees still can't produce an entry the artifact schema refuses."""
-    entry = NotAffectedEntry.model_validate(_not_affected("version_not_in_range"))
-    entry.dependency.classification = "not_imported"
-    with pytest.raises(PydanticSerializationError, match="fork"):
-        entry.to_dict()
-    report = Report.model_validate(
-        {**json.loads(sample("report")[0]), "not_affected": [_not_affected("version_not_in_range")]}
-    )
+def _report_with(entry: dict) -> dict:
+    return {**json.loads(sample("report")[0]), "not_affected": [entry]}
+
+
+def test_a_nested_edit_is_refused_by_the_schema_gate_not_at_dump() -> None:
+    """The model checks the pairing at construction; an edit to the nested block that the
+    parent validator never sees dumps as written, and the artifact schema, the gate every
+    write passes, refuses it. No third check runs at dump."""
+    report = Report.model_validate(_report_with(_not_affected("version_not_in_range")))
     report.not_affected[0].dependency.classification = "not_imported"
-    with pytest.raises(PydanticSerializationError, match="fork"):
-        report.to_dict()
+    dumped = report.to_dict()
+    assert dumped["not_affected"][0]["dependency"]["classification"] == "not_imported"
+    assert not _canonical_write_validator("report").is_valid(dumped)
 
 
-def test_a_replaced_dependency_never_serializes_a_fork_as_not_imported() -> None:
+def test_a_replaced_dependency_is_refused_on_assignment_and_by_the_schema_gate() -> None:
     entry = NotAffectedEntry.model_validate(_not_affected("version_not_in_range"))
     bad = DependencyProvenance.model_validate(_not_affected("not_imported")["dependency"])
     with pytest.raises(ValidationError, match="fork"):
         entry.dependency = bad
-    if entry.dependency is bad:  # an after validator can't roll the assignment back
-        with pytest.raises(PydanticSerializationError, match="fork"):
-            entry.to_dict()
+    report = _report_with(_not_affected("version_not_in_range"))
+    report["not_affected"][0] = {**entry.to_dict(), "dependency": bad.to_dict()}
+    assert not _canonical_write_validator("report").is_valid(report)
