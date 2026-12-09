@@ -28,7 +28,11 @@ Identity vectors are **not** here: only the harness computes identity, so no sec
   - `mappings/` — cross-vocabulary mapping tables.
 - **Data-model changes:** every schema/enum/DDL addition must pass the six
   question litmus test in [README.md](README.md#before-adding-anything-to-the-data-model);
-  answer them in the PR description. A change to an existing database's shape
+  answer them in the PR description. Before a new table or column, say which
+  it records: an event or a fact a hash hides (store it) or a derivation
+  (compute it, and fix unstable inputs instead of caching the outcome). List
+  the existing tables, columns and artifact fields you checked for the same
+  concept, and its owning domain. A change to an existing database's shape
   lands ONLY in the upgrade channel —
   `db/v1/migrations/<dialect>/upgrades/NNNN_slug.sql`, data-preserving, hash-stamped,
   applied by `traust_contracts.v1.migrations`. Destructive SQL (DROP/TRUNCATE/DELETE)
