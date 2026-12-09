@@ -18,11 +18,22 @@ them in the PR description:
 1. **Is it a fact or a derivation?** If a value can be computed from what's
    already stored (e.g. `publication_revision` = `ORDER BY kind, created_at`),
    it doesn't get a column. Derivations live in the services that read them.
+   Store events (a person's decision, an outside observation) and facts a hash
+   hides; compute everything else. "Recomputing gives the wrong answer later"
+   means an input is unstable: fix the input (append-only guards, a versioned
+   recipe), don't cache the output. Rows that collide on identity need a
+   sharper fingerprint (a stacked child of the base), not a table recording
+   which row matched which finding.
 2. **Is there a named producer?** A concept exists when a producer emits it —
    a merged producer, not a planned one. If the only producer is an unmerged
    PR, the column waits (`schema-concepts-need-producers`).
-3. **Does core already do this work?** Check before modeling: if traust-core's
-   service layer already derives it (e.g. `SqlSpendEventRepository`
+3. **Does it already exist, or does core already do this work?** Check before
+   modeling. List the tables, columns and artifact fields that already carry
+   the concept, and the domain that owns it: a package's identity belongs to
+   `package`, a row's stated dependency to its report artifact, a fork signal
+   to the code facts. Join to the owner or extend it there; a copy on another
+   table (a package's purl copied onto `finding`) is a second source that drifts. If
+   traust-core's service layer already derives it (e.g. `SqlSpendEventRepository`
    `.sum_by(REPOSITORY)` joins `run_order` for repository attribution), a
    stored copy needs a *hot-path reader* to justify itself — a dashboard
    query is not one.
@@ -221,9 +232,66 @@ on both SQLite and PostgreSQL. The existing unique `(repository_id,
 fingerprint_algo, fingerprint)` constraint remains the identity owner; multiple
 matching recipes remain ambiguous, not merged or ranked.
 
+## A finding's package and fork marker
+
+A finding records its package when it is filed (upgrade `0011_finding_package`), which is
+the un-hashed rest of its exposure identity beside `advisory_id`:
+
+- `finding.package_id`: the one `package` row for its ecosystem and name, in traust-core's
+  canonical form. Two packages hit by one advisory in one repository stay two findings.
+- `finding.distribution`: for a distro package (rpm, deb, apk), its package URL's namespace,
+  which the package's name leaves out, so `pkg:rpm/vendor-a/x` and `pkg:rpm/vendor-b/x` share
+  one `package` row but are two findings. NULL for every other type (its namespace is part of
+  the name: a Maven group, an npm scope) and for a filing that stated no package URL.
+- `finding.fork`: the filing's `finding.dependency.fork` (below).
+
+The finding stores no package URL. A vendor's CSAF/VEX product matches a finding's package
+by the URL's type, namespace and name, which derive from the package and the distribution.
+Qualifiers (an architecture, a distro release, a classifier) are not matched. Among a vendor's
+products that match the finding, the finding's selection takes the highest score; a container
+row still selects among those matched products by their relationships' platform (*Insight view
+contracts*, below). The row's full `dependency.purl` stays in the artifact.
+
+- **Types that share an ecosystem are one package.** `package` is keyed by ecosystem and name,
+  so purl types that name one ecosystem (`docker` and `oci`; `github` and `githubactions`) are
+  one package here, and a matcher treats those types as one.
+- **The writer owns the cross-table rules.** traust-core's intake, the sole writer, sets
+  `distribution` only for a package whose ecosystem is rpm, deb or apk, and writes the three
+  columns from the report's `finding.dependency` block, the block that already mints the
+  exposure fingerprint. The store checks only what one row can: a distribution or a fork needs
+  a package, and a distribution is one PURL segment (no whitespace, no `/`).
+
+`finding.dependency.fork` (report, vuln-findings, adapter-result and `not_affected` entries,
+which share the block) is `true` when the dependency is forked or vendored code kept in the
+repository, not an imported package: `module` and `ecosystem` name the upstream it was copied
+from. traust-core's finding identity includes it, its rebaseline ladder never moves a fork's
+finding onto an import's, and its prepared triage items carry it. So a repository that forks a
+package and also imports it gets two findings for one advisory: the fork's fix is a change to
+the copy, the import's a version bump. A distribution and the fork marker need a package;
+existing rows record no package and are not forks, since their identity was minted as an
+import.
+
+- **A fork names its upstream.** With `fork: true` the block requires `ecosystem` and a
+  nonblank `module`, the package the finding is recorded against.
+- **A fork is never `not_imported`.** The code is in the repository whatever the dependency
+  graph says, so a `not_affected` entry may eliminate a fork by an out-of-range row or a vendor
+  reference for the copy, never as `not_imported`.
+- **Consumers keep a fork and an import apart.** A consumer that collapses findings by advisory,
+  ecosystem, module and installed version (triage's dedupe) adds `fork` to that key.
+- **The upgrade is additive.** `0011` declares no destructive work, so an unattended upgrade
+  applies it. The columns are set at insert and no trigger watches them: a writer that sets
+  them on an existing row (a backfill) stamps `updated_at` in the same statement.
+  `idx_finding_package` serves a package's findings, a package delete's RESTRICT check
+  included.
+- **Rollout.** A consumer that validates reports against an embedded copy of this schema
+  (source-code-intelligence, through the SDK) rejects `dependency.fork` until it carries this
+  revision. Its pin is live before any producer emits the field. So is traust-core's
+  fork-aware intake (traust-core#592, with `0011` applied): a Core that only re-pins this
+  schema would accept the marker but file a fork and an import of one package as one finding.
+
 ## Append-only advisories
 
-`advisory` and `advisory_package` are append-only (upgrade `0011_advisory_append_only`): the
+`advisory` and `advisory_package` are append-only (upgrade `0012_advisory_append_only`): the
 standard reject-mutation guards refuse an update, a delete and (PostgreSQL) a truncate, as on
 `occurrence`, `artifact` and `sbom`. traust-core only inserts their rows (`get_or_add`, an
 `INSERT ... ON CONFLICT DO NOTHING`), so no write it makes changes. A reader can then trust a

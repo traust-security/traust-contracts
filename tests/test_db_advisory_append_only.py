@@ -1,4 +1,4 @@
-"""advisory and advisory_package are append-only (upgrade 0011_advisory_append_only): the
+"""advisory and advisory_package are append-only (upgrade 0012_advisory_append_only): the
 store refuses a rewrite of an alias's canonical advisory, a removed package link and a
 truncate, while traust-core's only write - get_or_add, an INSERT ... ON CONFLICT DO NOTHING -
 still records a new row and leaves a recorded one alone."""
@@ -19,7 +19,7 @@ from traust_contracts.v1.ops import sql as ops_sql
 from traust_contracts.v1.storage import sql as storage_sql
 
 MODULES = (storage_sql, ops_sql, ledger_sql)
-SCRIPT = "0011_advisory_append_only"
+SCRIPT = "0012_advisory_append_only"
 # its own database: test_db_migrations.py owns traust_migrations_test, and loadfile may run
 # the two files on different workers
 DATABASE = "traust_advisory_guards_test"
@@ -112,7 +112,7 @@ def _refused(conn: Any, error: type[Exception], statement: str, params: tuple = 
 def test_an_existing_feed_keeps_its_rows_when_the_guards_land(
     store: tuple[Any, str], tmp_path: Path
 ) -> None:
-    """0011 on a store that already holds advisories and package links changes no row."""
+    """0012 on a store that already holds advisories and package links changes no row."""
     conn, dialect = store
     shipped = {path.stem: path for path in migrations.upgrade_files(dialect)}
     upgrades = tmp_path / dialect / "upgrades"
@@ -206,7 +206,7 @@ def test_get_or_add_still_records_a_new_row_and_leaves_a_recorded_one(
     )
 
 
-def test_0011_is_additive_so_an_unattended_upgrade_applies_it() -> None:
+def test_0012_is_additive_so_an_unattended_upgrade_applies_it() -> None:
     """Adding a guard drops nothing: the script declares no destructive work."""
     for dialect in ("sqlite", "postgres"):
         [script] = [u for u in migrations.pending_upgrades(dialect, {}) if u.name == SCRIPT]

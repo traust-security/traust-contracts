@@ -2,7 +2,7 @@
 -- surface.
 --
 -- Append-only from the upgrade channel's
--- migrations/<dialect>/upgrades/0011_advisory_append_only.sql, which adds the
+-- migrations/<dialect>/upgrades/0012_advisory_append_only.sql, which adds the
 -- reject-mutation guards this baseline predates (its touch trigger then never
 -- fires). Affected-version ranges stay in the artifact; this row says
 -- only "advisory A touches package P".

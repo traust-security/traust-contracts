@@ -2,7 +2,7 @@
 -- canonical row plus aliases pointing at it.
 --
 -- Append-only from the upgrade channel's
--- migrations/<dialect>/upgrades/0011_advisory_append_only.sql, which adds the
+-- migrations/<dialect>/upgrades/0012_advisory_append_only.sql, which adds the
 -- reject-mutation guards this baseline predates (its touch trigger then never
 -- fires). alias_of_id self-references the canonical advisory
 -- (null = canonical). Affected-version ranges stay in the artifact, not here.
