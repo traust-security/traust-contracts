@@ -860,15 +860,18 @@ def test_postgres_writers_racing_one_row_compare_against_the_committed_winner(
             ("c" * 64,),
         )
         conn.execute(insert, ("00000000-0000-4000-8000-0000000000aa", 0, first))
-        racer, outcome = _racing(
-            other,
-            insert + " ON CONFLICT DO NOTHING",
-            ("00000000-0000-4000-8000-0000000000aa", 0, second),
-        )
-        racer.join(10)
-        conn.execute("COMMIT")
-        [result] = outcome
-        assert isinstance(result, psycopg.errors.ForeignKeyViolation)
+        # refused while the first writer's transaction is still open: a wait would hit the
+        # timeout (QueryCanceled), never the refusal
+        other.execute("SET statement_timeout = '5s'")
+        try:
+            with pytest.raises(psycopg.errors.ForeignKeyViolation):
+                other.execute(
+                    insert + " ON CONFLICT DO NOTHING",
+                    ("00000000-0000-4000-8000-0000000000aa", 0, second),
+                )
+        finally:
+            other.execute("RESET statement_timeout")
+            conn.execute("COMMIT")
         other.execute("BEGIN ISOLATION LEVEL REPEATABLE READ")
         with pytest.raises(psycopg.errors.SerializationFailure):
             other.execute(insert, (artifact, 2, first))
