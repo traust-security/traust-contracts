@@ -103,16 +103,21 @@ class Upgrade:
 
 @dataclass(frozen=True)
 class _Repair:
-    """A declared repair for one superseded digest of one shipped script."""
+    """A declared repair: one exact transition, from one superseded digest of a
+    shipped script to one current digest, by one exact repair file."""
 
+    target: str  # sha256 of the script's current bytes the repair brings a store to
     file: str  # under <dialect>/repairs/
+    sha256: str  # of the repair file's bytes, reviewed with the declaration
     violations: str  # rows the current script's rules refuse; any refuses the repair
     rule: str  # the rule those rows break, for the refusal
+    lock: str | None = None  # taken before the count, so no writer slips a row past it
 
 
 # The only superseded stamps the runner accepts, keyed by (dialect, script,
 # superseded sha256). Each one brings a store to the current script's rules;
-# any other digest mismatch is drift, refused as before.
+# any other digest mismatch is drift, refused as before - and so is a declared
+# transition whose target script or repair file no longer has its declared bytes.
 _REPAIRS: Mapping[tuple[str, str, str], _Repair] = {
     # 0009 shipped on main without the rowid comparison (sqlite) and the report-only
     # role rule (both dialects) its fixed bytes carry.
@@ -121,7 +126,9 @@ _REPAIRS: Mapping[tuple[str, str, str], _Repair] = {
         "0009_artifact_role",
         "8466edbf36776564c49e8256bc962f5da912527fc513321fd477fda5e79b6e55",
     ): _Repair(
+        "11275b0a9359e79d21dfe3a57f1e2ff320b40626137465280a8d8451787a3957",
         "0009_artifact_role.8466edbf3677.sql",
+        "1709771c41164e35edc4a0fe94a416f420c1c52862e5e22c47e733a1bf751063",
         "SELECT count(*) FROM artifact WHERE role IS NOT NULL AND kind IS NOT 'report'",
         "only a report artifact carries a role",
     ),
@@ -130,9 +137,14 @@ _REPAIRS: Mapping[tuple[str, str, str], _Repair] = {
         "0009_artifact_role",
         "c5feaff34672b350f0e09c5c4d222f8ef5e53fe7704e17809fde0adf941ff99b",
     ): _Repair(
+        "6ec80f3dc9228f163f1e3ce82e14ce36b72bfca92edef219d705de7a239dc2ca",
         "0009_artifact_role.c5feaff34672.sql",
+        "437f18e0d20901c819b0f9653ac3179b8e5293d426068a580cdeff5b75425a56",
         "SELECT count(*) FROM traust.artifact WHERE role IS NOT NULL AND kind <> 'report'",
         "only a report artifact carries a role",
+        # the lock ADD CONSTRAINT takes anyway, taken first: no row lands between
+        # the count and the constraint's validation
+        lock="LOCK TABLE traust.artifact IN ACCESS EXCLUSIVE MODE",
     ),
 }
 
@@ -296,6 +308,12 @@ def _upgrades_with_state(
                     f"upgrade {path.stem} changed after databases applied it: "
                     "fix forward with a new script"
                 )
+            if repair.target != sha256:
+                raise MigrationError(
+                    f"upgrade {path.stem} is stamped with a superseded digest whose declared "
+                    "repair targets other bytes than the shipped script: the script changed "
+                    "again, so fix forward with a new script"
+                )
             pending.append(_load_repair(dialect, path, sha256, stamped, repair, root=root))
             continue
         upgrade = _load_upgrade(dialect, path)
@@ -319,6 +337,11 @@ def _load_repair(
         raise MigrationError(
             f"upgrade {script.stem} is stamped with a superseded digest whose declared "
             f"repair {repair.file} is missing"
+        )
+    if hashlib.sha256(path.read_bytes()).hexdigest() != repair.sha256:
+        raise MigrationError(
+            f"the declared repair {repair.file} for upgrade {script.stem} changed after it "
+            "was declared: a repair's bytes are reviewed with its declaration"
         )
     statements, reason = _load_statements(dialect, path)
     return Upgrade(script.stem, sha256, statements, destructive=reason, superseded=superseded)
@@ -515,8 +538,9 @@ class _RepairRaced(Exception):
 
 
 def _check_repair(conn: _Connection, dialect: Dialect, upgrade: Upgrade) -> None:
-    """Inside the repair's transaction: hold its stamp, and refuse - naming the
-    count, changing nothing - when rows already break the rule it adds."""
+    """Inside the repair's transaction: hold its stamp and the table it checks
+    (postgres; sqlite's BEGIN IMMEDIATE already holds off writers), and refuse -
+    naming the count, changing nothing - when rows already break the rule it adds."""
     lock = " FOR UPDATE" if dialect == "postgres" else ""  # sqlite: BEGIN IMMEDIATE holds it
     row = conn.execute(
         f"SELECT sha256 FROM {_STAMP_TABLE[dialect]} WHERE name = '{upgrade.name}'{lock}"
@@ -524,6 +548,8 @@ def _check_repair(conn: _Connection, dialect: Dialect, upgrade: Upgrade) -> None
     if row is None or str(row[0]) != upgrade.superseded:
         raise _RepairRaced(upgrade.name)
     repair = _REPAIRS[(dialect, upgrade.name, str(upgrade.superseded))]
+    if repair.lock:
+        conn.execute(repair.lock)
     count = int(conn.execute(repair.violations).fetchone()[0])
     if count:
         raise MigrationError(

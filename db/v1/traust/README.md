@@ -110,14 +110,17 @@ The channel's rules:
 - **Immutable once shipped.** The stamp table `db_upgrade` records each
   applied script's sha256 — the only record of what ran. A script whose hash
   no longer matches its stamp is refused; fix forward with a new script.
+  The one exception is the next rule.
 - **A superseded digest needs a declared repair.** The runner accepts a
   stamp with a superseded script's exact bytes only when `_REPAIRS` in the
-  runner declares a repair for that dialect, script and digest
+  runner declares the whole transition: dialect, script, superseded digest,
+  the current script's digest, and the repair file's digest
   (`migrations/<dialect>/repairs/NNNN_slug.<first-12-hex>.sql`). The repair
   follows the script rules above. It runs with the re-stamp to the current
   digest in one transaction, and it refuses, naming the count, when existing
-  rows break the rule it adds. Any other mismatch is still refused. The only
-  declared repair is for `0009_artifact_role`'s first bytes on `main`.
+  rows break the rule it adds. Any other mismatch, including a changed target
+  or repair file, is still refused. The only declared repair is for
+  `0009_artifact_role`'s first bytes on `main`.
 - **Version 0 is stamped on.** A database with no stamp table predates the
   runner and is brought on by `stamp_channel`: presumed current, every
   shipped script stamped as applied, nothing run.

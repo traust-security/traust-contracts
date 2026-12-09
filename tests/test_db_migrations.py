@@ -10,7 +10,10 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import sqlite3
+import tempfile
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -1160,3 +1163,104 @@ def test_a_raced_0009_repair_loses_to_the_re_stamp_and_moves_on(
         "artifact_role_report_only_insert",
         "artifact_role_report_only_update",
     ]
+
+
+def _shipped_channel_copy(root: Path, dialect: str) -> Path:
+    """The shipped channel - upgrades and repairs - copied under ``root`` to be altered."""
+    shipped = migrations.upgrade_files(dialect)[0].parents[1]
+    for part in ("upgrades", "repairs"):
+        (root / dialect / part).mkdir(parents=True)
+        for path in (shipped / part).glob("*.sql"):
+            (root / dialect / part / path.name).write_bytes(path.read_bytes())
+    return root
+
+
+@pytest.mark.parametrize(
+    ("altered", "refusal"),
+    [
+        ("upgrades/0009_artifact_role.sql", "targets other bytes than the shipped script"),
+        ("repairs", "changed after it was declared"),
+    ],
+)
+def test_a_declared_0009_repair_is_one_exact_transition(
+    store: tuple[Any, str, type[Exception]], tmp_path: Path, altered: str, refusal: str
+) -> None:
+    """The declaration pins the whole transition: the superseded digest, the current 0009's
+    digest and the repair file's digest. A channel whose 0009 changed again, or whose repair
+    file changed, is refused - planned or run - and the store keeps its stamp and shape: a
+    repair never stamps changes it did not make."""
+    conn, dialect, _ = store
+    _on_superseded_0009(conn, dialect, tmp_path / "old")
+    root = _shipped_channel_copy(tmp_path / "new", dialect)
+    assert migrations.run_upgrades(conn, dialect, dry_run=True, root=root)[0].superseded
+    target = (
+        root / dialect / altered
+        if altered.endswith(".sql")
+        else next((root / dialect / "repairs").glob("0009_*.sql"))
+    )
+    target.write_bytes(target.read_bytes() + b"-- changed again\n")
+
+    for dry_run in (True, False):
+        with pytest.raises(migrations.MigrationError, match=refusal):
+            migrations.run_upgrades(conn, dialect, dry_run=dry_run, root=root)
+    assert _stamp_0009(conn, dialect) == SUPERSEDED_0009_SHA256[dialect]
+    assert _repair_objects(conn, dialect) == []
+
+
+def test_a_postgres_0009_repair_holds_writers_off_before_it_counts(postgres_dsn: str) -> None:
+    """A writer holding an uncommitted non-report role when the repair starts: the repair
+    waits for it, then counts the committed row and refuses by name - the count and the
+    constraint see the same rows, so the refusal is never a generic failure."""
+    import threading
+
+    import psycopg
+
+    stores = _postgres_store(postgres_dsn)
+    conn, dialect, _ = next(stores)
+    try:
+        with tempfile.TemporaryDirectory() as old:
+            _on_superseded_0009(conn, dialect, Path(old))
+        writer = psycopg.connect(postgres_dsn, dbname="traust_migrations_test")
+        try:
+            writer.execute(  # an open transaction: psycopg's default
+                "INSERT INTO traust.artifact (digest, kind, uri, role)"
+                " VALUES (%s, 'triage', 'file:///b', 'baseline')",
+                ("b" * 64,),
+            )
+            outcome: list[BaseException | None] = []
+
+            def repair() -> None:
+                try:
+                    migrations.run_upgrades(conn, dialect)
+                    outcome.append(None)
+                except BaseException as error:
+                    outcome.append(error)
+
+            thread = threading.Thread(target=repair)
+            thread.start()
+            waiting = (
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+                " AND datname = 'traust_migrations_test'"
+            )
+            watcher = psycopg.connect(postgres_dsn, autocommit=True)
+            try:
+                for _ in range(200):
+                    if watcher.execute(waiting).fetchone()[0]:
+                        break
+                    time.sleep(0.05)
+                else:
+                    pytest.fail("the repair never waited for the writer")
+            finally:
+                watcher.close()
+            writer.commit()
+            thread.join(timeout=30)
+            assert not thread.is_alive()
+        finally:
+            writer.close()
+        [error] = outcome
+        assert isinstance(error, migrations.MigrationError)
+        assert re.search(rf"1 row\(s\) already break the rule it adds \({ROLE_RULE}\)", str(error))
+        assert _stamp_0009(conn, dialect) == SUPERSEDED_0009_SHA256[dialect]
+        assert _repair_objects(conn, dialect) == []
+    finally:
+        stores.close()
