@@ -1271,19 +1271,25 @@ def test_a_0009_repair_whose_re_stamp_fails_leaves_the_store_as_it_was(
 ) -> None:
     """The repair and its re-stamp are one transaction: when the stamp update fails after
     the repair's statements ran, everything rolls back - old stamp, old guard, no repair
-    objects - and the next open repairs the store whole."""
+    objects - and the next open repairs the store whole. The injected failure fires only
+    once the repair's objects are visible inside its transaction, so the rollback it
+    proves is the repair's."""
+    marker = "injected stamp failure after the repair"
     conn, dialect, _ = store
     _on_superseded_0009(conn, dialect, tmp_path)
     if dialect == "sqlite":
         inject = [
-            "CREATE TRIGGER test_refuse_stamp BEFORE UPDATE ON db_upgrade"
-            " BEGIN SELECT RAISE(ABORT, 'injected stamp failure'); END"
+            "CREATE TRIGGER test_refuse_stamp BEFORE UPDATE ON db_upgrade WHEN EXISTS"
+            " (SELECT 1 FROM sqlite_master WHERE name = 'artifact_role_report_only_insert')"
+            f" BEGIN SELECT RAISE(ABORT, '{marker}'); END"
         ]
         lift = ["DROP TRIGGER test_refuse_stamp"]
     else:
         inject = [
             "CREATE FUNCTION traust.test_refuse_stamp() RETURNS trigger LANGUAGE plpgsql"
-            " AS $$ BEGIN RAISE EXCEPTION 'injected stamp failure'; END $$",
+            " AS $$ BEGIN IF EXISTS (SELECT 1 FROM pg_constraint"
+            " WHERE conname = 'artifact_role_report_only')"
+            f" THEN RAISE EXCEPTION '{marker}'; END IF; RETURN NEW; END $$",
             "CREATE TRIGGER test_refuse_stamp BEFORE UPDATE ON traust.db_upgrade"
             " FOR EACH ROW EXECUTE FUNCTION traust.test_refuse_stamp()",
         ]
@@ -1293,16 +1299,11 @@ def test_a_0009_repair_whose_re_stamp_fails_leaves_the_store_as_it_was(
         ]
     for statement in inject:
         conn.execute(statement)
-    ran: list[str] = []
-    if dialect == "sqlite":
-        conn.set_trace_callback(ran.append)
 
-    with pytest.raises(migrations.MigrationError, match="failed to apply"):
+    with pytest.raises(migrations.MigrationError, match="failed to apply") as refused:
         migrations.run_upgrades(conn, dialect)
 
-    if dialect == "sqlite":  # the repair's statements did run before the stamp failed
-        conn.set_trace_callback(None)
-        assert any("CREATE TRIGGER artifact_role_report_only_insert" in sql for sql in ran)
+    assert marker in str(refused.value.__cause__)  # it failed after the repair's DDL ran
     assert _stamp_0009(conn, dialect) == SUPERSEDED_0009_SHA256[dialect]
     assert _repair_objects(conn, dialect) == []
     if dialect == "sqlite":
