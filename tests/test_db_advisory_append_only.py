@@ -162,8 +162,9 @@ def test_an_alias_never_moves_to_another_canonical_advisory(store: tuple[Any, st
     )
     _refused(conn, guard, f"UPDATE {advisory} SET published_at = '2099-01-01T00:00:00Z'")
     _refused(conn, guard, f"DELETE FROM {advisory} WHERE identifier = 'CVE-2099-0002'")
-    if dialect == "postgres":
-        _refused(conn, guard, f"TRUNCATE {advisory} CASCADE")
+    if dialect == "postgres":  # the named table's guard fires before any the cascade reaches
+        with pytest.raises(guard, match=r"traust\.advisory rows are append-only"):
+            conn.execute(f"TRUNCATE {advisory} CASCADE")
         assert "advisory_reject_truncate" in _triggers(conn, "advisory")
     canonical = conn.execute(
         f"SELECT alias_of_id FROM {advisory} WHERE identifier = 'CVE-2099-0001'"

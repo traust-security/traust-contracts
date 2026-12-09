@@ -302,8 +302,11 @@ lifts the guard inside its own upgrade transaction and restores it there.
 
 On SQLite an insert that conflicts with a recorded row, on its id or natural key, records
 nothing whatever its conflict clause (a `RAISE(IGNORE)` guard): `REPLACE` would otherwise delete
-the recorded row without firing its delete guard. A store enrolled before the channel takes the
-staged path in [db/v1/migrations](db/v1/migrations/README.md) so the guards are actually created.
+the recorded row without firing its delete guard. A `REPLACE` keyed only on SQLite's hidden
+`rowid` (the writer naming an existing row's rowid) is outside what a trigger can see, as for
+every other append-only table here; no writer of these tables names a rowid. Enrolling a store
+from before the channel follows [db/v1/migrations](db/v1/migrations/README.md), so the guards
+are created, never presumed.
 
 ## Attempt-scoped external references
 
