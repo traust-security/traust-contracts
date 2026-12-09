@@ -439,6 +439,9 @@ PACKAGE = "example-widget-0:1.4.2-1.noarch"
 ON_SUITE = f"{SUITE}:{PACKAGE}"
 PLATFORM = "example-platform-2"
 SCORED_COUNT = 12
+# The package the scoped finding is filed against, declared apart from the vendor's tree: the
+# purl type, namespace (its distribution) and name a matched product must name.
+FINDING_PACKAGE = ("rpm", "example", "example-widget")
 
 
 def _leaf(purl: str | None = None, cpe: str | None = None) -> dict[str, Any]:
@@ -487,10 +490,20 @@ UNMATCHED = {
 }
 
 
+def _as_the_widget(document: dict[str, Any]) -> dict[str, Any]:
+    """The example's finding filed against FINDING_PACKAGE, the package the vendor scores."""
+    kind, distribution, name = FINDING_PACKAGE
+    view = _object(document, "finding_view")
+    _object(document, "finding")["title"] = f"{name} in the base image"
+    view["description"] = f"The base image's {name} ({kind} from {distribution}) carries it."
+    view["locations"][0]["path"] = f"usr/lib/{name}/lib{name}.so.1"
+    return document
+
+
 def _scoped(document: dict[str, Any]) -> dict[str, Any]:
-    """The authority example with a vendor's product-scoped statement selected (D2) beside
-    NIST's, which is still kept."""
-    _authority(document)
+    """The authority example, its finding the vendor's package, with the vendor's
+    product-scoped statement selected (D2) beside NIST's, which is still kept."""
+    _authority(_as_the_widget(document))
     cvss = _object(document, "cvss")
     cvss["authority_scores"].append(copy.deepcopy(SCOPED))
     cvss["selected"] = {**copy.deepcopy(SCOPED), "reason": "precedence"}
@@ -511,7 +524,7 @@ def test_a_vendor_statement_carries_its_matched_products_and_the_scored_count(
 
 def _package_url(products: dict[str, Any], product_id: str) -> str | None:
     """The package URL a product names for a match: its own, else its component end's (a
-    relationship's `product_reference`), never a platform's or a CPE."""
+    relationship's `product_reference`), never its platform end's or a CPE."""
     product = products[product_id]
     if product["purl"] is not None:
         return str(product["purl"])
@@ -519,15 +532,47 @@ def _package_url(products: dict[str, Any], product_id: str) -> str | None:
     return _package_url(products, relationship["product_reference"]) if relationship else None
 
 
-def test_each_matched_fixture_product_names_the_finding_s_package() -> None:
-    """Core matches a scored product by a package URL, its own or its component end's, never
-    by a CPE: a fixture's matched product names the finding's package, so the valid cases are
-    reports Core can produce."""
-    scope = SCOPED["product_scope"]
-    assert isinstance(scope, dict)
-    for product_id in scope["matched"]:
-        purl = _package_url(scope["products"], product_id)
-        assert purl is not None and purl.startswith("pkg:rpm/example/example-widget@"), product_id
+def _names(purl: str | None, package: tuple[str, str, str]) -> bool:
+    """Whether a package URL names `package` (type, namespace, name), whatever its version,
+    qualifiers or subpath."""
+    if purl is None or not purl.startswith("pkg:"):
+        return False
+    path = purl[4:].split("?", 1)[0].split("#", 1)[0].split("@", 1)[0].strip("/")
+    kind, _, rest = path.partition("/")
+    namespace, _, name = rest.rpartition("/")
+    return (kind, namespace, name) == package
+
+
+@pytest.mark.parametrize(
+    ("purl", "names"),
+    [
+        ("pkg:rpm/example/example-widget@1.4.2-1?arch=noarch", True),
+        ("pkg:rpm/example/example-gadget@1.4.2-1?arch=noarch", False),  # another package
+        ("pkg:rpm/example-b/example-widget@1.4.2-1?arch=noarch", False),  # another distribution
+        ("pkg:deb/example/example-widget@1.4.2-1", False),  # another type
+    ],
+)
+def test_the_fixture_package_check_tells_packages_and_distributions_apart(
+    purl: str, names: bool
+) -> None:
+    assert _names(purl, FINDING_PACKAGE) is names
+
+
+def test_each_matched_fixture_product_names_the_findings_own_package(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    """Core matches a scored product by a package URL, its own or its component end's, never by
+    a CPE: each matched product, in both copies of the scoped statement, names the package the
+    scoped finding is filed against, so the valid cases are reports Core can produce."""
+    cvss = _object(_scoped(document), "cvss")
+    validator.validate(document)
+    assert FINDING_PACKAGE[2] in _object(document, "finding")["title"]
+    for statement in (cvss["authority_scores"][-1], cvss["selected"]):
+        scope = statement["product_scope"]
+        assert scope["matched"]
+        for product_id in scope["matched"]:
+            purl = _package_url(scope["products"], product_id)
+            assert _names(purl, FINDING_PACKAGE), (product_id, purl)
 
 
 def test_a_vendor_statement_that_matched_nothing_is_kept_with_its_count(

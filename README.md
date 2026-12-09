@@ -515,8 +515,10 @@ statements eligible for the finding (scoped to no product, or with a product tha
 package), and two vendor statements are two authorities when their namespaces differ.
 A `product_scope` carries only what matched, never the vendor's whole scope: one vendor
 document can score tens of thousands of products, and every finding of its advisory would
-repeat them. It holds `matched`, the ids of the scored products whose package URL or CPE
-matched the finding's package; `products`, every product those name, keyed by id (the matched
+repeat them. It holds `matched`, the ids of the scored products whose package URL, their own
+or their component's (a relationship's `product_reference`, never its platform end), matched the
+finding's package; a CPE names a platform, which picks among matched products, and never matches
+the package itself; `products`, every product those name, keyed by id (the matched
 ones and every product their relationships reference, down to the leaves), each once with its
 package URL, CPE and the relationship (category and both ends' ids) that defines it; and
 `scored_count`, how many products the score covers, matched or not. The full scope stays in
@@ -530,12 +532,14 @@ matched products by their relationships' platform, and anything that needs an un
 reads traust-core's stored authority build, never a view's `authority_scores`. A product's
 package URL matches the finding's only with the same type, namespace and name, so a
 distribution's package never takes another distribution's score: `pkg:rpm/vendor-a/x` never
-matches `pkg:rpm/vendor-b/x`, though the two share the name `x`. A finding therefore never spans
-two distributions: its package identity carries the package URL's namespace where the URL has
-one, and the same name from another distribution is another finding. That every id
+matches `pkg:rpm/vendor-b/x`, though the two share the name `x`. Only an advisory-backed finding
+carries authority statements, and traust-core identifies one by its advisory and package (its
+exposure key), whose package carries the package URL's namespace where the URL names a
+distribution; so a finding that carries a vendor's scope never spans two distributions, and the
+same name from another distribution is another finding. That every id
 resolves, that `products` names nothing else, that `scored_count` is
-at least the matched count, and whether a scored product matches the finding's package (never
-either relationship end alone), are traust-core's. Each identifier is null when the tree gives
+at least the matched count, and whether a scored product matches the finding's package, are
+traust-core's. Each identifier is null when the tree gives
 none; a CPE is checked as CSAF 2.0 checks it (anchored at both ends) and a purl needs a name;
 neither takes whitespace, a trailing newline included. `product_scope` is null for a statement
 scoped to no product, and always null for a source other than the vendor.
