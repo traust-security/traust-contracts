@@ -35,6 +35,7 @@ SHIPPED = [
     "0008_finding_current_cvss_score",
     "0009_artifact_role",
     "0010_artifact_role_report",
+    "0011_finding_package",
 ]
 # the next script after the shipped channel
 FUTURE = f"{len(SHIPPED) + 1:04d}_add_note"
@@ -467,6 +468,227 @@ def test_an_existing_finding_keeps_its_row_and_is_unscored_until_stamped(
             conn.execute(f"UPDATE {finding} SET current_cvss_score = {mark}", (bad,))
 
 
+def _through(conn: Any, dialect: str, tmp_path: Path, last: str) -> tuple[Path, Path]:
+    """Apply the shipped channel before ``last``; return its upgrades dir and ``last``."""
+    shipped = {path.stem: path for path in migrations.upgrade_files(dialect)}
+    script = shipped[last]
+    upgrades = tmp_path / dialect / "upgrades"
+    upgrades.mkdir(parents=True)
+    for name, path in shipped.items():
+        if name < script.stem:
+            (upgrades / path.name).write_bytes(path.read_bytes())
+    migrations.run_upgrades(conn, dialect, root=tmp_path)
+    return upgrades, script
+
+
+def _names(dialect: str) -> dict[str, str]:
+    if dialect == "sqlite":
+        return {
+            "finding": "finding",
+            "repository": "repository",
+            "package": "package",
+            "advisory": "advisory",
+            "mark": "?",
+            "true": "1",
+            "false": "0",
+        }
+    return {
+        "finding": "traust.finding",
+        "repository": "traust.repository",
+        "package": "traust.package",
+        "advisory": "traust.advisory",
+        "mark": "%s",
+        "true": "TRUE",
+        "false": "FALSE",
+    }
+
+
+def test_an_existing_finding_keeps_its_row_and_names_no_package_until_core_records_one(
+    store: tuple[Any, str, type[Exception]], tmp_path: Path
+) -> None:
+    """0011 on a store that already holds findings: every row survives unchanged, records no
+    package and no distribution, and is not a fork (its identity was minted as an import).
+    The finding stores no package URL: its type and name are the package's, and its
+    qualifiers stay in the artifact."""
+    conn, dialect, _ = store
+    n = _names(dialect)
+    upgrades, script = _through(conn, dialect, tmp_path, "0011_finding_package")
+    conn.execute(
+        f"INSERT INTO {n['repository']} (url, public) VALUES ({n['mark']}, {n['true']})",
+        ("https://example.com/r1",),
+    )
+    repo = conn.execute(f"SELECT id FROM {n['repository']}").fetchone()[0]
+    conn.execute(
+        f"INSERT INTO {n['finding']} (repository_id, fingerprint_algo, fingerprint, title)"
+        f" VALUES ({n['mark']}, 'sha256', 'a1', 't')",
+        (repo,),
+    )
+    before = conn.execute(f"SELECT * FROM {n['finding']}").fetchall()
+
+    (upgrades / script.name).write_bytes(script.read_bytes())
+    applied = migrations.run_upgrades(conn, dialect, root=tmp_path)
+
+    assert [u.name for u in applied] == ["0011_finding_package"]
+    after = conn.execute(f"SELECT * FROM {n['finding']}").fetchall()
+    assert [row[:-3] for row in after] == before
+    assert [tuple(row[-3:]) for row in after] == [(None, None, False)]
+    assert _columns(conn, dialect, "finding")[-3:] == ["package_id", "distribution", "fork"]
+    assert "purl" not in _columns(conn, dialect, "finding")
+
+
+def _columns(conn: Any, dialect: str, table: str) -> list[str]:
+    if dialect == "sqlite":
+        return [row[1] for row in conn.execute(f"PRAGMA table_info({table})")]
+    return [
+        row[0]
+        for row in conn.execute(
+            "SELECT column_name FROM information_schema.columns"
+            " WHERE table_schema = 'traust' AND table_name = %s ORDER BY ordinal_position",
+            (table,),
+        )
+    ]
+
+
+def test_a_fork_and_an_import_of_one_package_are_two_findings_naming_it(
+    store: tuple[Any, str, type[Exception]],
+) -> None:
+    """A finding records its package (the one package row per ecosystem and name), a distro
+    package's distribution (the package URL namespace the package's name leaves out), and
+    the fork marker that tells a fork's finding from the import's."""
+    conn, dialect, error = store
+    n = _names(dialect)
+    migrations.run_upgrades(conn, dialect)
+    mark = n["mark"]
+    conn.execute(
+        f"INSERT INTO {n['repository']} (url, public) VALUES ({mark}, {n['true']})",
+        ("https://example.com/r1",),
+    )
+    repo = conn.execute(f"SELECT id FROM {n['repository']}").fetchone()[0]
+    conn.execute(f"INSERT INTO {n['advisory']} (identifier) VALUES ('CVE-2099-0101')")
+    advisory = conn.execute(f"SELECT id FROM {n['advisory']}").fetchone()[0]
+    conn.execute(f"INSERT INTO {n['package']} (ecosystem, name) VALUES ('rpm', 'libexample')")
+    package = conn.execute(f"SELECT id FROM {n['package']}").fetchone()[0]
+    insert = (
+        f"INSERT INTO {n['finding']} (repository_id, advisory_id, advisory_match,"
+        " fingerprint_algo, fingerprint, title, package_id, distribution, fork)"
+        f" VALUES ({mark}, {mark}, 'confirmed', 'exposure-v1', {mark}, 't', {mark}, {mark}, {{}})"
+    )
+    imported, forked = insert.format(n["false"]), insert.format(n["true"])
+    # one package row, two distributions' packages and a fork: three findings
+    conn.execute(imported, (repo, advisory, "a-import", package, "vendor-a"))
+    conn.execute(imported, (repo, advisory, "b-import", package, "vendor-b"))
+    conn.execute(forked, (repo, advisory, "fork", package, None))
+    rows = conn.execute(
+        f"SELECT fingerprint, package_id, distribution, fork FROM {n['finding']}"
+        " ORDER BY fingerprint"
+    ).fetchall()
+    assert [tuple(row) for row in rows] == [
+        ("a-import", package, "vendor-a", False),
+        ("b-import", package, "vendor-b", False),
+        ("fork", package, None, True),
+    ]
+
+    def refused(statement: str, params: tuple) -> None:
+        with pytest.raises(error):  # both stores autocommit: a refusal poisons nothing
+            conn.execute(statement, params)
+
+    other = "00000000-0000-4000-8000-000000000000"
+    refused(imported, (repo, advisory, "k1", other, None))  # a stored package
+    refused(imported, (repo, advisory, "k2", package, ""))  # a namespace, not ''
+    for i, blank in enumerate((" ", "\t", " vendor-a", "vendor a", "vendor-a\n")):
+        refused(imported, (repo, advisory, f"w{i}", package, blank))  # one PURL segment
+    for i, nested in enumerate(("vendor-a/extra", "/vendor-a", "vendor-a/")):
+        refused(imported, (repo, advisory, f"s{i}", package, nested))  # a segment, not a path
+    refused(imported, (repo, advisory, "k3", None, "vendor-a"))  # a distribution's package
+    refused(forked, (repo, advisory, "k4", None, None))  # a fork of a package
+    refused(insert.format("NULL"), (repo, advisory, "k5", package, None))  # stated either way
+    if dialect == "sqlite":
+        refused(insert.format("2"), (repo, advisory, "k6", package, None))
+
+
+def test_a_package_backfill_writes_the_row_once_and_keeps_the_writers_stamp(
+    store: tuple[Any, str, type[Exception]],
+) -> None:
+    """The package, distribution and fork marker are set at insert; no touch trigger watches
+    them, so a writer setting them on an existing row (a backfill) stamps updated_at itself,
+    in the same statement, and no trigger writes the row again."""
+    conn, dialect, _ = store
+    n = _names(dialect)
+    migrations.run_upgrades(conn, dialect)
+    mark = n["mark"]
+    conn.execute(
+        f"INSERT INTO {n['repository']} (url, public) VALUES ({mark}, {n['true']})",
+        ("https://example.com/r1",),
+    )
+    repo = conn.execute(f"SELECT id FROM {n['repository']}").fetchone()[0]
+    conn.execute(f"INSERT INTO {n['package']} (ecosystem, name) VALUES ('rpm', 'libexample')")
+    package = conn.execute(f"SELECT id FROM {n['package']}").fetchone()[0]
+    conn.execute(
+        f"INSERT INTO {n['finding']} (repository_id, fingerprint_algo, fingerprint, title,"
+        f" updated_at) VALUES ({mark}, 'sha256', 'a1', 't', '2026-01-01T00:00:00Z')",
+        (repo,),
+    )
+
+    def updated_at() -> str:
+        return str(conn.execute(f"SELECT updated_at FROM {n['finding']}").fetchone()[0])
+
+    if dialect == "sqlite":
+        triggers = {
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'finding'"
+            )
+        }
+    else:
+        triggers = {
+            row[0]
+            for row in conn.execute(
+                "SELECT tgname FROM pg_trigger"
+                " WHERE tgrelid = 'traust.finding'::regclass AND NOT tgisinternal"
+            )
+        }
+    assert triggers == {"finding_touch"}
+    stamped = updated_at()
+    fork = True if dialect == "postgres" else 1
+    conn.execute(
+        f"UPDATE {n['finding']} SET package_id = {mark}, distribution = {mark}, fork = {mark}",
+        (package, "vendor-a", fork),
+    )
+    assert updated_at() == stamped  # no trigger stamped it: the writer owns the stamp
+    conn.execute(
+        f"UPDATE {n['finding']} SET distribution = {mark}, updated_at = '2026-02-01T00:00:00Z'",
+        ("vendor-b",),
+    )
+    assert updated_at().startswith("2026-02-01")
+
+
+def test_0011_is_additive_so_an_unattended_upgrade_applies_it() -> None:
+    """Core applies a pending script declaring destructive work only when an operator
+    acknowledges it; 0011 declares none, so a rollout's seed job opens the store."""
+    for dialect in ("sqlite", "postgres"):
+        pending = migrations.pending_upgrades(dialect, {})
+        [script] = [u for u in pending if u.name == "0011_finding_package"]
+        assert script.destructive is None, dialect
+
+
+def test_a_package_delete_reads_its_findings_through_an_index(
+    store: tuple[Any, str, type[Exception]],
+) -> None:
+    conn, dialect, _ = store
+    migrations.run_upgrades(conn, dialect)
+    if dialect == "sqlite":
+        rows = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_finding_package'"
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT indexdef FROM pg_indexes WHERE schemaname = 'traust'"
+            " AND indexname = 'idx_finding_package'"
+        ).fetchall()
+    [(definition,)] = rows
+    assert "package_id" in definition and "IS NOT NULL" in definition
+
+
 def test_a_failed_bootstrap_still_drops_the_test_database(
     postgres_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -652,6 +874,18 @@ def test_destructive_work_inside_a_literal_is_still_destructive(tmp_path: Path) 
 
     with pytest.raises(migrations.MigrationError, match="without a"):
         migrations.pending_upgrades("sqlite", {}, root=root)
+
+
+def test_a_store_stamped_by_an_unmerged_pin_refuses_rather_than_upgrades() -> None:
+    """A draft pin once numbered the finding's package 0010; the merged channel ships
+    0010_artifact_role_report there. A store carrying the draft's stamp is drift: the runner
+    refuses it at planning, naming the stamp, and plans nothing over it."""
+    for dialect in ("sqlite", "postgres"):
+        shipped = {path.stem: _sha256(path) for path in migrations.upgrade_files(dialect)}
+        stamps = {name: sha for name, sha in shipped.items() if name < "0010"}
+        stamps["0010_finding_package"] = "0" * 64
+        with pytest.raises(migrations.MigrationError, match="0010_finding_package"):
+            migrations.pending_upgrades(dialect, stamps)
 
 
 def test_a_stamp_that_is_not_an_upgrades_name_refuses(tmp_path: Path) -> None:
@@ -981,35 +1215,26 @@ def test_postgres_0010_scopes_the_role_to_reports(postgres_dsn: str, tmp_path: P
     """0010 on a store 0009 already upgraded: a non-report carrying a role fails it whole;
     once the row is corrected it applies, existing rows survive, and a role on a non-report is
     refused on insert and update while the report keeps its stamp."""
-    try:
-        import psycopg
-    except ImportError:
-        skip_postgres("psycopg is not installed")
-    try:
-        conn = _postgres(postgres_dsn)
-    except psycopg.OperationalError:
-        skip_postgres("local database is unavailable")
-        return
+    import psycopg
 
-    for module in MODULES:
-        for path in module.bootstrap_files("postgres"):
-            for statement in module.bootstrap_statements("postgres", path):
-                conn.execute(statement)
-    upgrades = tmp_path / "postgres" / "upgrades"
-    upgrades.mkdir(parents=True)
-    shipped = {path.stem: path for path in migrations.upgrade_files("postgres")}
-    for name, path in shipped.items():
-        if name <= "0009_artifact_role":
-            (upgrades / path.name).write_bytes(path.read_bytes())
-
-    def add(char: str, kind: str, role: str | None = None) -> Any:
-        return conn.execute(
-            "INSERT INTO traust.artifact (digest, kind, uri, role) VALUES (%s, %s, %s, %s)"
-            " RETURNING id",
-            (char * 64, kind, f"file:///{char}", role),
-        ).fetchone()[0]
-
+    # the managed store: setup that fails still closes and drops the database
+    store = _postgres_store(postgres_dsn)
+    conn, _, _ = next(store)
     try:
+        upgrades = tmp_path / "postgres" / "upgrades"
+        upgrades.mkdir(parents=True)
+        shipped = {path.stem: path for path in migrations.upgrade_files("postgres")}
+        for name, path in shipped.items():
+            if name <= "0009_artifact_role":
+                (upgrades / path.name).write_bytes(path.read_bytes())
+
+        def add(char: str, kind: str, role: str | None = None) -> Any:
+            return conn.execute(
+                "INSERT INTO traust.artifact (digest, kind, uri, role) VALUES (%s, %s, %s, %s)"
+                " RETURNING id",
+                (char * 64, kind, f"file:///{char}", role),
+            ).fetchone()[0]
+
         migrations.run_upgrades(conn, "postgres", root=tmp_path)
         report_id = add("a", "report", "baseline")
         triage_id = add("b", "triage", "baseline")
@@ -1033,5 +1258,4 @@ def test_postgres_0010_scopes_the_role_to_reports(postgres_dsn: str, tmp_path: P
             add("c", "triage", "baseline")
         conn.execute("UPDATE traust.artifact SET role = 'cumulative' WHERE id = %s", (report_id,))
     finally:
-        conn.close()
-        _drop_postgres(postgres_dsn)
+        store.close()

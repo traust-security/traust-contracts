@@ -269,6 +269,18 @@ class NotAffectedEntry(CrossFieldModel):
             )
         return self
 
+    def _check_fork(self) -> None:
+        dep = self.dependency
+        if dep.fork is True and str(dep.classification) == "not_imported":
+            raise ValueError(
+                "a fork is code kept in the repository: not_imported never eliminates it"
+            )
+
+    @model_validator(mode="after")
+    def _a_fork_is_never_not_imported(self) -> NotAffectedEntry:
+        self._check_fork()
+        return self
+
 
 class PeachInterface(ContractModel):
     omit_unset_empty_fields = frozenset({"hardening_gaps", "finding_ids"})
