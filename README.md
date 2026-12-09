@@ -223,7 +223,7 @@ matching recipes remain ambiguous, not merged or ranked.
 
 ## A finding's package and fork marker
 
-A finding records its package when it is filed (upgrade `0010_finding_package`), which is
+A finding records its package when it is filed (upgrade `0011_finding_package`), which is
 the un-hashed rest of its exposure identity beside `advisory_id`:
 
 - `finding.package_id`: the one `package` row for its ecosystem and name, in traust-core's
@@ -258,7 +258,7 @@ import.
   reference for the copy, never as `not_imported`.
 - **Consumers keep a fork and an import apart.** A consumer that collapses findings by advisory,
   ecosystem, module and installed version (triage's dedupe) adds `fork` to that key.
-- **The upgrade is additive.** `0010` declares no destructive work, so an unattended upgrade
+- **The upgrade is additive.** `0011` declares no destructive work, so an unattended upgrade
   applies it. The columns are set at insert and no trigger watches them: a writer that sets
   them on an existing row (a backfill) stamps `updated_at` in the same statement.
   `idx_finding_package` serves a package's findings, a package delete's RESTRICT check
@@ -266,7 +266,7 @@ import.
 - **Rollout.** A consumer that validates reports against an embedded copy of this schema
   (source-code-intelligence, through the SDK) rejects `dependency.fork` until it carries this
   revision. Its pin is live before any producer emits the field. So is traust-core's
-  fork-aware intake (traust-core#592, with `0010` applied): a Core that only re-pins this
+  fork-aware intake (traust-core#592, with `0011` applied): a Core that only re-pins this
   schema would accept the marker but file a fork and an import of one package as one finding.
 
 ## Attempt-scoped external references

@@ -33,7 +33,7 @@ SHIPPED = [
     "0006_finding_current_validity",
     "0007_decision_challenged_cvss_vector",
     "0008_finding_current_cvss_score",
-    "0010_finding_package",
+    "0011_finding_package",
 ]
 # the next script after the shipped channel
 FUTURE = f"{len(SHIPPED) + 1:04d}_add_note"
@@ -380,13 +380,13 @@ def _names(dialect: str) -> dict[str, str]:
 def test_an_existing_finding_keeps_its_row_and_names_no_package_until_core_records_one(
     store: tuple[Any, str, type[Exception]], tmp_path: Path
 ) -> None:
-    """0010 on a store that already holds findings: every row survives unchanged, records no
+    """0011 on a store that already holds findings: every row survives unchanged, records no
     package and no distribution, and is not a fork (its identity was minted as an import).
     The finding stores no package URL: its type and name are the package's, and its
     qualifiers stay in the artifact."""
     conn, dialect, _ = store
     n = _names(dialect)
-    upgrades, script = _through(conn, dialect, tmp_path, "0010_finding_package")
+    upgrades, script = _through(conn, dialect, tmp_path, "0011_finding_package")
     conn.execute(
         f"INSERT INTO {n['repository']} (url, public) VALUES ({n['mark']}, {n['true']})",
         ("https://example.com/r1",),
@@ -402,7 +402,7 @@ def test_an_existing_finding_keeps_its_row_and_names_no_package_until_core_recor
     (upgrades / script.name).write_bytes(script.read_bytes())
     applied = migrations.run_upgrades(conn, dialect, root=tmp_path)
 
-    assert [u.name for u in applied] == ["0010_finding_package"]
+    assert [u.name for u in applied] == ["0011_finding_package"]
     after = conn.execute(f"SELECT * FROM {n['finding']}").fetchall()
     assert [row[:-3] for row in after] == before
     assert [tuple(row[-3:]) for row in after] == [(None, None, False)]
@@ -534,12 +534,12 @@ def test_a_package_backfill_writes_the_row_once_and_keeps_the_writers_stamp(
     assert updated_at().startswith("2026-02-01")
 
 
-def test_0010_is_additive_so_an_unattended_upgrade_applies_it() -> None:
+def test_0011_is_additive_so_an_unattended_upgrade_applies_it() -> None:
     """Core applies a pending script declaring destructive work only when an operator
-    acknowledges it; 0010 declares none, so a rollout's seed job opens the store."""
+    acknowledges it; 0011 declares none, so a rollout's seed job opens the store."""
     for dialect in ("sqlite", "postgres"):
         pending = migrations.pending_upgrades(dialect, {})
-        [script] = [u for u in pending if u.name == "0010_finding_package"]
+        [script] = [u for u in pending if u.name == "0011_finding_package"]
         assert script.destructive is None, dialect
 
 
