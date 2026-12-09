@@ -37,9 +37,16 @@ claim issues a positive generation. Historical completions have no recorded
 The channel's promises (immutable, gapless, data-preserving) cover scripts merged here. A
 consumer that pins an unmerged contracts commit, such as a draft pull request's branch, can
 stamp a script the merged channel renames, renumbers or never ships. The runner then refuses
-the store as drift at open, naming the stamp; it never applies the merged channel over it.
-Such a store is a development store: recreate it from the merged pair, and never repair or
-re-stamp it by hand.
+the store as drift at open, naming the stamp, and applies nothing over it. What to do next
+depends on what the store holds:
+
+- **Nothing to keep** (a local or throwaway store): recreate it from the merged pair.
+  Recreating deletes every row in it.
+- **Data to keep** (a shared or staging store that ran the draft): keep it on the pair that
+  stamped it, and raise it with the data-model owners, who decide on a forward script that
+  carries its rows onto the merged channel.
+
+Either way, never repair or re-stamp such a store by hand.
 
 ## Rolling back
 
