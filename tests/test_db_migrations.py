@@ -930,3 +930,233 @@ def test_postgres_stamps_applies_and_preserves(postgres_dsn: str, tmp_path: Path
     finally:
         conn.close()
         _drop_postgres(postgres_dsn)
+
+
+# main first shipped 0009_artifact_role without two guards its fixed bytes carry (the sqlite
+# update guard's rowid comparison; the report-only role rule in both dialects). Those bytes are
+# kept verbatim as fixtures: the runner accepts exactly their digests, with a declared repair.
+SUPERSEDED_0009 = Path(__file__).parent / "fixtures" / "superseded-upgrades"
+SUPERSEDED_0009_SHA256 = {
+    "sqlite": "8466edbf36776564c49e8256bc962f5da912527fc513321fd477fda5e79b6e55",
+    "postgres": "c5feaff34672b350f0e09c5c4d222f8ef5e53fe7704e17809fde0adf941ff99b",
+}
+ROLE_RULE = "only a report artifact carries a role"
+
+
+def _on_superseded_0009(conn: Any, dialect: str, root: Path) -> None:
+    """Upgrade a store as main first shipped it: 0001-0008 as shipped, then 0009's
+    superseded bytes."""
+    superseded = SUPERSEDED_0009 / dialect / "0009_artifact_role.sql"
+    assert _sha256(superseded) == SUPERSEDED_0009_SHA256[dialect]  # the fixture is verbatim
+    upgrades = root / dialect / "upgrades"
+    upgrades.mkdir(parents=True)
+    for path in migrations.upgrade_files(dialect):
+        if path.stem < "0009_artifact_role":
+            (upgrades / path.name).write_bytes(path.read_bytes())
+    (upgrades / superseded.name).write_bytes(superseded.read_bytes())
+    migrations.run_upgrades(conn, dialect, root=root)
+
+
+def _table(dialect: str, name: str) -> str:
+    return name if dialect == "sqlite" else f"traust.{name}"
+
+
+def _mark(dialect: str) -> str:
+    return "?" if dialect == "sqlite" else "%s"
+
+
+def _stamp_0009(conn: Any, dialect: str) -> str:
+    table = _table(dialect, "db_upgrade")
+    return conn.execute(f"SELECT sha256 FROM {table} WHERE name = '0009_artifact_role'").fetchone()[
+        0
+    ]
+
+
+def _repair_objects(conn: Any, dialect: str) -> list[str]:
+    """What the 0009 repair adds: sqlite's report-only triggers, postgres's constraint."""
+    if dialect == "sqlite":
+        sql = (
+            "SELECT name FROM sqlite_master WHERE type = 'trigger'"
+            " AND name LIKE 'artifact_role_report_only%' ORDER BY name"
+        )
+    else:
+        sql = "SELECT conname FROM pg_constraint WHERE conname = 'artifact_role_report_only'"
+    return [row[0] for row in conn.execute(sql).fetchall()]
+
+
+def _add_artifact(conn: Any, dialect: str, digest: str, kind: str, role: str | None = None) -> str:
+    mark = _mark(dialect)
+    conn.execute(
+        f"INSERT INTO {_table(dialect, 'artifact')} (digest, kind, uri, role)"
+        f" VALUES ({mark}, {mark}, {mark}, {mark})",
+        (digest * 64, kind, f"file:///{digest}", role),
+    )
+    return conn.execute(
+        f"SELECT id FROM {_table(dialect, 'artifact')} WHERE digest = {mark}", (digest * 64,)
+    ).fetchone()[0]
+
+
+def test_a_store_on_the_superseded_0009_is_repaired_and_opens(
+    store: tuple[Any, str, type[Exception]], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A store upgraded with main's first 0009 bytes opens under the fixed 0009: the declared
+    repair runs in one transaction with the re-stamp, and afterwards both guards the fixed
+    bytes carry hold - a non-report artifact cannot take a role, and (sqlite) the update guard
+    refuses a rowid change."""
+    conn, dialect, error = store
+    _on_superseded_0009(conn, dialect, tmp_path)
+    report_id = _add_artifact(conn, dialect, "a", "report")
+    triage_id = _add_artifact(conn, dialect, "b", "triage")
+    artifact = _table(dialect, "artifact")
+    before = conn.execute(f"SELECT * FROM {artifact} ORDER BY digest").fetchall()
+    shipped = {path.stem: path for path in migrations.upgrade_files(dialect)}
+    fixed = _sha256(shipped["0009_artifact_role"])
+
+    planned = migrations.run_upgrades(conn, dialect, dry_run=True)  # the plan names the repair
+    assert planned[0].name == "0009_artifact_role"
+    assert planned[0].superseded == SUPERSEDED_0009_SHA256[dialect]
+    assert planned[0].sha256 == fixed
+    assert all(upgrade.superseded is None for upgrade in planned[1:])
+    assert _stamp_0009(conn, dialect) == SUPERSEDED_0009_SHA256[dialect]  # dry: nothing moved
+
+    with caplog.at_level(logging.INFO, logger="traust_contracts.v1.migrations"):
+        applied = migrations.run_upgrades(conn, dialect)
+    assert applied[0].name == "0009_artifact_role"
+    assert applied[0].superseded == SUPERSEDED_0009_SHA256[dialect]
+    assert any("db upgrade REPAIR" in record.getMessage() for record in caplog.records)
+    assert _stamp_0009(conn, dialect) == fixed
+    assert migrations.run_upgrades(conn, dialect) == []  # repaired once, opened after
+    assert conn.execute(f"SELECT * FROM {artifact} ORDER BY digest").fetchall() == before
+
+    mark = _mark(dialect)
+    with pytest.raises(error):  # a non-report cannot take a role
+        conn.execute(f"UPDATE {artifact} SET role = 'baseline' WHERE id = {mark}", (triage_id,))
+    with pytest.raises(error):  # nor arrive carrying one
+        _add_artifact(conn, dialect, "c", "triage", "baseline")
+    conn.execute(f"UPDATE {artifact} SET role = 'baseline' WHERE id = {mark}", (report_id,))
+    with pytest.raises(error):  # the vocabulary still holds
+        conn.execute(f"UPDATE {artifact} SET role = 'standard' WHERE id = {mark}", (report_id,))
+    assert conn.execute(f"SELECT role FROM {artifact} WHERE id = {mark}", (report_id,)).fetchall()[
+        0
+    ] == ("baseline",)
+    if dialect == "sqlite":  # the update guard itself refuses a rowid change, as fixed 0009's
+        guard = "append-only outside the role stamp"
+        victim = conn.execute("SELECT rowid FROM artifact WHERE id = ?", (triage_id,)).fetchone()
+        free = conn.execute("SELECT max(rowid) + 1 FROM artifact").fetchone()[0]
+        for recursive in ("OFF", "ON"):
+            conn.execute(f"PRAGMA recursive_triggers = {recursive}")
+            with pytest.raises(sqlite3.IntegrityError, match=guard):
+                conn.execute("UPDATE artifact SET rowid = ? WHERE id = ?", (free, report_id))
+            with pytest.raises(sqlite3.IntegrityError, match=guard):
+                conn.execute(
+                    "UPDATE OR REPLACE artifact SET rowid = ? WHERE id = ?",
+                    (victim[0], report_id),
+                )
+
+
+def test_only_the_declared_superseded_0009_digest_is_repaired(
+    store: tuple[Any, str, type[Exception]], tmp_path: Path
+) -> None:
+    """The exception is one exact digest per dialect: the same store stamped with any other
+    0009 digest - here the superseded bytes plus one newline - is drift, refused as before,
+    and nothing runs."""
+    conn, dialect, _ = store
+    _on_superseded_0009(conn, dialect, tmp_path)
+    declared = SUPERSEDED_0009_SHA256[dialect]
+    assert migrations.run_upgrades(conn, dialect, dry_run=True)[0].superseded == declared
+    superseded = (SUPERSEDED_0009 / dialect / "0009_artifact_role.sql").read_bytes()
+    unknown = hashlib.sha256(superseded + b"\n").hexdigest()
+    table = _table(dialect, "db_upgrade")
+    conn.execute(f"UPDATE {table} SET sha256 = '{unknown}' WHERE name = '0009_artifact_role'")
+
+    for dry_run in (True, False):
+        with pytest.raises(migrations.MigrationError, match="changed after databases applied it"):
+            migrations.run_upgrades(conn, dialect, dry_run=dry_run)
+    assert _stamp_0009(conn, dialect) == unknown
+    assert _repair_objects(conn, dialect) == []
+
+
+def test_a_store_on_the_fixed_0009_is_untouched_by_the_repair(
+    store: tuple[Any, str, type[Exception]], tmp_path: Path
+) -> None:
+    """A store already stamped with the fixed 0009 never runs the repair: nothing is pending,
+    and none of the repair's objects appear. A twin store stamped with the superseded digest
+    shows the same open would have repaired it, so the absence is not vacuous."""
+    conn, dialect, _ = store
+    migrations.run_upgrades(conn, dialect)  # the shipped channel: the fixed bytes
+    fixed = _sha256({p.stem: p for p in migrations.upgrade_files(dialect)}["0009_artifact_role"])
+    assert _stamp_0009(conn, dialect) == fixed
+
+    assert migrations.run_upgrades(conn, dialect, dry_run=True) == []
+    assert migrations.run_upgrades(conn, dialect) == []
+    assert _stamp_0009(conn, dialect) == fixed
+    assert _repair_objects(conn, dialect) == []
+
+    stamps = migrations.applied_upgrades(conn, dialect)
+    twin = {**stamps, "0009_artifact_role": SUPERSEDED_0009_SHA256[dialect]}
+    [repair] = migrations.pending_upgrades(dialect, twin)
+    assert (repair.name, repair.superseded, repair.sha256) == (
+        "0009_artifact_role",
+        SUPERSEDED_0009_SHA256[dialect],
+        fixed,
+    )
+
+
+def test_the_0009_repair_refuses_a_store_whose_rows_break_its_rule(
+    store: tuple[Any, str, type[Exception]], tmp_path: Path
+) -> None:
+    """The superseded 0009 let a non-report artifact take a role. The repair never changes
+    data: it refuses, naming the count, and leaves the store exactly as it was - stamp, rows,
+    and (sqlite) the old update guard."""
+    conn, dialect, _ = store
+    _on_superseded_0009(conn, dialect, tmp_path)
+    _add_artifact(conn, dialect, "a", "report", "baseline")
+    _add_artifact(conn, dialect, "b", "triage", "baseline")  # the superseded CHECK admits it
+    artifact = _table(dialect, "artifact")
+    before = conn.execute(f"SELECT * FROM {artifact} ORDER BY digest").fetchall()
+
+    with pytest.raises(
+        migrations.MigrationError,
+        match=rf"1 row\(s\) already break the rule it adds \({ROLE_RULE}\)",
+    ):
+        migrations.run_upgrades(conn, dialect)
+
+    assert _stamp_0009(conn, dialect) == SUPERSEDED_0009_SHA256[dialect]
+    assert conn.execute(f"SELECT * FROM {artifact} ORDER BY digest").fetchall() == before
+    assert _repair_objects(conn, dialect) == []
+    if dialect == "sqlite":  # the DROP of the old guard rolled back with the refusal
+        guard = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE name = 'artifact_reject_update'"
+        ).fetchone()[0]
+        assert "rowid" not in guard
+
+
+def test_a_raced_0009_repair_loses_to_the_re_stamp_and_moves_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two opens plan the same repair; the one that finds the stamp already re-stamped rolls
+    back and skips it - the repair never runs twice."""
+    conn = _sqlite()
+    _on_superseded_0009(conn, "sqlite", tmp_path)
+    stale = migrations.applied_upgrades(conn, "sqlite")
+    migrations.run_upgrades(conn, "sqlite")  # another process repaired it first
+    repaired = migrations.applied_upgrades(conn, "sqlite")
+
+    real, reads = migrations.applied_upgrades, 0
+
+    def stale_snapshot(c: Any, dialect: str) -> dict[str, str]:
+        nonlocal reads
+        reads += 1
+        return stale if reads == 1 else real(c, dialect)
+
+    monkeypatch.setattr(migrations, "applied_upgrades", stale_snapshot)
+    ran: list[str] = []
+    conn.set_trace_callback(ran.append)
+    assert migrations.run_upgrades(conn, "sqlite") == []
+    conn.set_trace_callback(None)
+    assert not [sql for sql in ran if "TRIGGER" in sql]  # it held the stamp and stopped there
+    assert real(conn, "sqlite") == repaired
+    assert _repair_objects(conn, "sqlite") == [
+        "artifact_role_report_only_insert",
+        "artifact_role_report_only_update",
+    ]

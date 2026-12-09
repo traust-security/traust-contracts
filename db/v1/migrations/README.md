@@ -7,8 +7,12 @@ plus the channel: `0001_repository_disposition.sql` is the first script — the
 unreachable-disposition columns, which the baseline schema files no longer
 carry so fresh and upgraded databases take the same path.
 
+`<dialect>/repairs/` holds declared repairs. Each one is for a single
+superseded digest of a shipped script, and the runner accepts that digest
+only with its repair.
+
 The channel's contract — naming, ordering, additivity, hash stamps,
-pre-channel stores stamped on at the head — is written down in
+declared repairs, pre-channel stores stamped on at the head — is written down in
 [db/v1/traust/README.md](../traust/README.md#upgrades); the runner is
 `traust_contracts.v1.migrations`.
 
