@@ -536,6 +536,8 @@ def test_a_fork_and_an_import_of_one_package_are_two_findings_naming_it(
     other = "00000000-0000-4000-8000-000000000000"
     refused(insert.format(n["false"]), (repo, advisory, "k1", other, None))  # a stored package
     refused(insert.format(n["false"]), (repo, advisory, "k2", package, ""))  # a URL, not ''
+    for i, blank in enumerate((" ", "\t", " pkg:npm/example-lib", "pkg:npm/example lib")):
+        refused(insert.format(n["false"]), (repo, advisory, f"w{i}", package, blank))
     refused(insert.format(n["false"]), (repo, advisory, "k3", None, "pkg:npm/example-lib"))
     refused(insert.format(n["true"]), (repo, advisory, "k4", None, None))  # a fork of a package
     refused(insert.format("NULL"), (repo, advisory, "k5", package, None))  # stated either way

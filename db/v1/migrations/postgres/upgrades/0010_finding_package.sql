@@ -1,6 +1,8 @@
 -- The finding's package, recorded when it is filed: the one package row for its ecosystem
 -- and name in core's canonical form (package_id), its package URL where the filing states
--- one (purl: core's canonical PURL without a version, since the finding spans versions), and
+-- one (purl: core's canonical PURL without a version, since the finding spans versions; a
+-- canonical PURL percent-encodes whitespace, so a blank or whitespace-bearing value is
+-- refused), and
 -- fork: the dependency is forked or vendored code, not an imported package (the report's
 -- finding.dependency.fork). Written by core's intake from the report's finding.dependency
 -- block (advisory, ecosystem, module, purl, fork), the same block that mints the exposure
@@ -14,7 +16,7 @@
 -- writer that sets them on an existing row stamps updated_at in the same statement.
 ALTER TABLE traust.finding
     ADD COLUMN package_id UUID REFERENCES traust.package(id) ON DELETE RESTRICT,
-    ADD COLUMN purl TEXT CHECK (purl <> ''),
+    ADD COLUMN purl TEXT CHECK (purl <> '' AND purl !~ '\s'),
     ADD COLUMN fork BOOLEAN NOT NULL DEFAULT FALSE,
     ADD CONSTRAINT chk_finding_package_facts CHECK (
         package_id IS NOT NULL OR (purl IS NULL AND NOT fork)

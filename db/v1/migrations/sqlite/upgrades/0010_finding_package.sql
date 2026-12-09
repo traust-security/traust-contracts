@@ -1,6 +1,8 @@
 -- The finding's package, recorded when it is filed: the one package row for its ecosystem
 -- and name in core's canonical form (package_id), its package URL where the filing states
--- one (purl: core's canonical PURL without a version, since the finding spans versions), and
+-- one (purl: core's canonical PURL without a version, since the finding spans versions; a
+-- canonical PURL percent-encodes whitespace, so a blank or whitespace-bearing value is
+-- refused), and
 -- fork: the dependency is forked or vendored code, not an imported package (the report's
 -- finding.dependency.fork). Written by core's intake from the report's finding.dependency
 -- block (advisory, ecosystem, module, purl, fork), the same block that mints the exposure
@@ -16,7 +18,13 @@ ALTER TABLE finding
     ADD COLUMN package_id TEXT REFERENCES package(id) ON DELETE RESTRICT;
 
 ALTER TABLE finding
-    ADD COLUMN purl TEXT CHECK (purl IS NULL OR (purl <> '' AND package_id IS NOT NULL));
+    ADD COLUMN purl TEXT CHECK (
+        purl IS NULL OR (
+            purl <> ''
+            AND purl NOT GLOB ('*[' || char(9, 10, 11, 12, 13, 32) || ']*')
+            AND package_id IS NOT NULL
+        )
+    );
 
 ALTER TABLE finding
     ADD COLUMN fork BOOLEAN NOT NULL DEFAULT 0 CHECK (
