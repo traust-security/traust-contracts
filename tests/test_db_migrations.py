@@ -34,6 +34,7 @@ SHIPPED = [
     "0007_decision_challenged_cvss_vector",
     "0008_finding_current_cvss_score",
     "0009_artifact_role",
+    "0010_artifact_role_report",
 ]
 # the next script after the shipped channel
 FUTURE = f"{len(SHIPPED) + 1:04d}_add_note"
@@ -222,6 +223,89 @@ def test_an_existing_artifact_keeps_its_row_and_admits_only_the_role_stamp(tmp_p
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("DELETE FROM artifact")
     conn.execute("UPDATE artifact SET role = NULL")  # the stamp is revisable by the channel
+
+
+def _sqlite_through(tmp_path: Path, last: str) -> tuple[sqlite3.Connection, Path]:
+    """A bootstrapped store with the shipped channel applied through ``last``, and the fixture
+    channel root the next script is copied into."""
+    conn = _sqlite()
+    upgrades = tmp_path / "sqlite" / "upgrades"
+    upgrades.mkdir(parents=True)
+    for path in migrations.upgrade_files("sqlite"):
+        if path.stem <= last:
+            (upgrades / path.name).write_bytes(path.read_bytes())
+    migrations.run_upgrades(conn, "sqlite", root=tmp_path)
+    return conn, upgrades
+
+
+def _add_artifact(conn: sqlite3.Connection, char: str, kind: str, role: str | None = None) -> str:
+    conn.execute(
+        "INSERT INTO artifact (digest, kind, uri, role) VALUES (?, ?, ?, ?)",
+        (char * 64, kind, f"file:///{char}", role),
+    )
+    return conn.execute("SELECT id FROM artifact WHERE digest = ?", (char * 64,)).fetchone()[0]
+
+
+def test_0010_scopes_the_role_to_reports_and_guards_the_rowid(tmp_path: Path) -> None:
+    """0010 on a store 0009 already upgraded: the rows survive unchanged, a role on a
+    non-report is refused on insert and update, the report keeps its stamp, and the hidden
+    rowid cannot be traded away by UPDATE OR REPLACE."""
+    conn, upgrades = _sqlite_through(tmp_path, "0009_artifact_role")
+    report_id = _add_artifact(conn, "a", "report", "baseline")
+    triage_id = _add_artifact(conn, "b", "triage")
+    before = conn.execute("SELECT * FROM artifact ORDER BY digest").fetchall()
+
+    script = next(
+        p for p in migrations.upgrade_files("sqlite") if p.stem == "0010_artifact_role_report"
+    )
+    (upgrades / script.name).write_bytes(script.read_bytes())
+    applied = migrations.run_upgrades(conn, "sqlite", root=tmp_path)
+
+    assert [(u.name, u.destructive) for u in applied] == [("0010_artifact_role_report", None)]
+    assert conn.execute("SELECT * FROM artifact ORDER BY digest").fetchall() == before
+    with pytest.raises(sqlite3.IntegrityError, match="report marker"):
+        conn.execute("UPDATE artifact SET role = 'baseline' WHERE id = ?", (triage_id,))
+    with pytest.raises(sqlite3.IntegrityError, match="report marker"):
+        _add_artifact(conn, "c", "triage", "baseline")
+    conn.execute("UPDATE artifact SET role = 'cumulative' WHERE id = ?", (report_id,))
+    conn.execute("UPDATE artifact SET role = NULL WHERE id = ?", (triage_id,))
+    # the rowid guard itself must refuse the move: match its message, so neither a uniqueness
+    # error nor the delete guard (fired by OR REPLACE only with recursive triggers on) stands in
+    guard = "append-only outside the role stamp"
+    victim = conn.execute("SELECT rowid FROM artifact WHERE id = ?", (triage_id,)).fetchone()[0]
+    free = conn.execute("SELECT max(rowid) + 1 FROM artifact").fetchone()[0]
+    for recursive in ("OFF", "ON"):
+        conn.execute(f"PRAGMA recursive_triggers = {recursive}")
+        with pytest.raises(sqlite3.IntegrityError, match=guard):
+            conn.execute("UPDATE artifact SET rowid = ? WHERE id = ?", (free, report_id))
+        with pytest.raises(sqlite3.IntegrityError, match=guard):
+            conn.execute(
+                "UPDATE OR REPLACE artifact SET rowid = ? WHERE id = ?", (victim, report_id)
+            )
+        assert conn.execute("SELECT id FROM artifact WHERE rowid = ?", (victim,)).fetchall() == [
+            (triage_id,)
+        ]
+
+
+def test_0010_refuses_a_store_holding_a_role_on_a_non_report(tmp_path: Path) -> None:
+    """A non-report already carrying a role fails 0010 whole: nothing is stamped and the row
+    is left for its owner to correct, as PostgreSQL's constraint validation refuses it."""
+    conn, upgrades = _sqlite_through(tmp_path, "0009_artifact_role")
+    _add_artifact(conn, "b", "triage", "baseline")
+    script = next(
+        p for p in migrations.upgrade_files("sqlite") if p.stem == "0010_artifact_role_report"
+    )
+    (upgrades / script.name).write_bytes(script.read_bytes())
+
+    with pytest.raises(migrations.MigrationError, match="0010_artifact_role_report") as failed:
+        migrations.run_upgrades(conn, "sqlite", root=tmp_path)
+    assert "report marker" in str(failed.value.__cause__)
+    stamped = {row[0] for row in conn.execute("SELECT name FROM db_upgrade")}
+    assert "0010_artifact_role_report" not in stamped
+    triggers = {
+        row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'trigger'")
+    }
+    assert "artifact_role_report_update" not in triggers  # rolled back whole
 
 
 DIVERGENCE = json.loads((Path(__file__).parents[1] / "enums/v1/divergence-reason.json").read_text())
@@ -888,6 +972,66 @@ def test_postgres_stamps_applies_and_preserves(postgres_dsn: str, tmp_path: Path
         assert (FUTURE, _sha256(script)) in stamps
         assert migrations.run_upgrades(conn, "postgres", root=channel) == []
         assert migrations.run_upgrades(conn, "postgres", root=channel) == []
+    finally:
+        conn.close()
+        _drop_postgres(postgres_dsn)
+
+
+def test_postgres_0010_scopes_the_role_to_reports(postgres_dsn: str, tmp_path: Path) -> None:
+    """0010 on a store 0009 already upgraded: a non-report carrying a role fails it whole;
+    once the row is corrected it applies, existing rows survive, and a role on a non-report is
+    refused on insert and update while the report keeps its stamp."""
+    try:
+        import psycopg
+    except ImportError:
+        skip_postgres("psycopg is not installed")
+    try:
+        conn = _postgres(postgres_dsn)
+    except psycopg.OperationalError:
+        skip_postgres("local database is unavailable")
+        return
+
+    for module in MODULES:
+        for path in module.bootstrap_files("postgres"):
+            for statement in module.bootstrap_statements("postgres", path):
+                conn.execute(statement)
+    upgrades = tmp_path / "postgres" / "upgrades"
+    upgrades.mkdir(parents=True)
+    shipped = {path.stem: path for path in migrations.upgrade_files("postgres")}
+    for name, path in shipped.items():
+        if name <= "0009_artifact_role":
+            (upgrades / path.name).write_bytes(path.read_bytes())
+
+    def add(char: str, kind: str, role: str | None = None) -> Any:
+        return conn.execute(
+            "INSERT INTO traust.artifact (digest, kind, uri, role) VALUES (%s, %s, %s, %s)"
+            " RETURNING id",
+            (char * 64, kind, f"file:///{char}", role),
+        ).fetchone()[0]
+
+    try:
+        migrations.run_upgrades(conn, "postgres", root=tmp_path)
+        report_id = add("a", "report", "baseline")
+        triage_id = add("b", "triage", "baseline")
+        script = shipped["0010_artifact_role_report"]
+        (upgrades / script.name).write_bytes(script.read_bytes())
+
+        with pytest.raises(migrations.MigrationError, match="0010_artifact_role_report"):
+            migrations.run_upgrades(conn, "postgres", root=tmp_path)
+        stamped = {row[0] for row in conn.execute("SELECT name FROM traust.db_upgrade")}
+        assert "0010_artifact_role_report" not in stamped
+
+        conn.execute("UPDATE traust.artifact SET role = NULL WHERE id = %s", (triage_id,))
+        before = conn.execute("SELECT * FROM traust.artifact ORDER BY digest").fetchall()
+        applied = migrations.run_upgrades(conn, "postgres", root=tmp_path)
+        assert [(u.name, u.destructive) for u in applied] == [("0010_artifact_role_report", None)]
+        assert conn.execute("SELECT * FROM traust.artifact ORDER BY digest").fetchall() == before
+
+        with pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute("UPDATE traust.artifact SET role = 'baseline' WHERE id = %s", (triage_id,))
+        with pytest.raises(psycopg.errors.CheckViolation):
+            add("c", "triage", "baseline")
+        conn.execute("UPDATE traust.artifact SET role = 'cumulative' WHERE id = %s", (report_id,))
     finally:
         conn.close()
         _drop_postgres(postgres_dsn)
