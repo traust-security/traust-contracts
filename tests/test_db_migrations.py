@@ -851,6 +851,24 @@ def test_postgres_writers_racing_one_row_compare_against_the_committed_winner(
             "SELECT ordinal, finding_id FROM traust.report_row_binding ORDER BY ordinal"
         ).fetchall()
         assert [tuple(r) for r in rows] == [(0, first), (1, first)]
+        # the first writer's artifact and its row, both uncommitted: nothing to serialize on,
+        # so the second writer is refused at once, never a silent no-op after the first commits
+        conn.execute("BEGIN")
+        conn.execute(
+            "INSERT INTO traust.artifact (id, digest, kind, uri)"
+            " VALUES ('00000000-0000-4000-8000-0000000000aa', %s, 'report', 'file:///n')",
+            ("c" * 64,),
+        )
+        conn.execute(insert, ("00000000-0000-4000-8000-0000000000aa", 0, first))
+        racer, outcome = _racing(
+            other,
+            insert + " ON CONFLICT DO NOTHING",
+            ("00000000-0000-4000-8000-0000000000aa", 0, second),
+        )
+        racer.join(10)
+        conn.execute("COMMIT")
+        [result] = outcome
+        assert isinstance(result, psycopg.errors.ForeignKeyViolation)
         other.execute("BEGIN ISOLATION LEVEL REPEATABLE READ")
         with pytest.raises(psycopg.errors.SerializationFailure):
             other.execute(insert, (artifact, 2, first))
