@@ -269,40 +269,6 @@ import.
   fork-aware intake (traust-core#592, with `0010` applied): a Core that only re-pins this
   schema would accept the marker but file a fork and an import of one package as one finding.
 
-## A report row's finding
-
-traust-core's intake records, for each row of a report it admits, the finding it admitted the
-row as (upgrade `0011_report_row_binding`): `report_row_binding`, keyed by the report's
-`artifact_id` and the row's `ordinal`, its position in the report's `findings` array from 0.
-Rows sharing a label are separate rows. A row a re-audit holds for its rebaseline review is
-pending: `review_item_id` names that review and `finding_id` stays NULL until settling admits
-the row, as the recorded finding or as a new one.
-
-- **Read, never rebuilt.** A retained report's rows (the finding page's report row and
-  remediation, the `intake_bindings` doors, prepared triage items) take each row's finding from
-  this table. Rebuilding a row's identity from the current advisory links can bind it to another
-  row's finding after a multi-step feed change, such as an alias added and then a rename.
-- **Bound once.** Every column is fixed at insert, except that a held row's `finding_id` is set
-  once, from NULL. A bound row is never moved, rebound or deleted. The guard is an append-only
-  trigger with that one carve-out, in both dialects (SQLite also refuses `INSERT OR REPLACE`).
-- **Admitted or held at insert.** A row is inserted naming its finding or its review, never
-  both; it names both only once settling binds it.
-- **A findings document's rows.** The artifact is a `report` or a `vuln-findings` document, the
-  two whose findings rows intake admits one by one and a rebaseline review can hold.
-- **Retries.** An identical retry records nothing in both dialects, with or without
-  `ON CONFLICT DO NOTHING`; a second row naming another finding or review for the same position
-  is refused. Core's writer reads a report's recorded rows in the admitting transaction and
-  inserts only the rows not yet recorded.
-- **Concurrent writers.** On PostgreSQL, inserts for one report serialize on its artifact row
-  (`FOR NO KEY UPDATE`), so a racing retry compares against what the first writer committed.
-  Rows are recorded at `READ COMMITTED` (traust-core's isolation): at a stricter one a snapshot
-  could miss the winner, so the guard refuses the insert. SQLite's table has no rowid, so a
-  replacement has no hidden key to collide on.
-- **Older reports.** A report recorded before `0011` has no rows. Core reads it as it did before,
-  and nothing is backfilled.
-- **The upgrade is additive.** `0011` creates the table, its two partial indexes (a finding's
-  rows, a review's held rows) and its guards, and declares no destructive work.
-
 ## Attempt-scoped external references
 
 `finding_external_ref.assessment_id` optionally attributes an external link to one
