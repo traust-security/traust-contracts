@@ -71,6 +71,10 @@ def _decision() -> dict[str, Any]:
         "auto_accept_tier": False,
         "occurred_at": AT,
         "challenged_cvss_vector": None,
+        "from_fingerprint_algo": None,
+        "from_fingerprint": None,
+        "to_fingerprint_algo": None,
+        "to_fingerprint": None,
     }
 
 
@@ -1198,6 +1202,28 @@ def test_a_decision_carries_its_challenged_vector_never_a_score(
     decision["challenged_cvss_vector"] = "8.4"  # a score is never a vector
     with pytest.raises(ValidationError):
         validator.validate(document)
+
+
+MOVE = ("from_fingerprint_algo", "from_fingerprint", "to_fingerprint_algo", "to_fingerprint")
+
+
+def test_a_decision_carries_its_rebaseline_move(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    """The baseline_rewrite decision that confirms a move names both fingerprints and their
+    recipes; every other decision serializes the four as null, never omits them."""
+    decision = _object(document, "decision")
+    decision["reason"] = "baseline_rewrite"
+    decision.update(dict(zip(MOVE, ("v2", "a" * 64, "v3", "b" * 64), strict=True)))
+    validator.validate(document)
+    decision["to_fingerprint"] = ""
+    with pytest.raises(ValidationError):
+        validator.validate(document)
+    for name in MOVE:
+        moved = copy.deepcopy(document)
+        del _object(moved, "decision")[name]
+        with pytest.raises(ValidationError):
+            validator.validate(moved)
 
 
 def test_a_corrected_base_is_only_a_finding_with_no_advisory(

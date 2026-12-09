@@ -289,6 +289,25 @@ import.
   fork-aware intake (traust-core#592, with `0011` applied): a Core that only re-pins this
   schema would accept the marker but file a fork and an import of one package as one finding.
 
+## A rebaseline move on its decision
+
+When a person accepts a `rebaseline_mapping` review, traust-core's settlement writes a
+`baseline_rewrite` decision. Upgrade `0013_decision_rebaseline_move` lets that decision record
+the move it confirms: `from_fingerprint_algo` and `from_fingerprint` (the identity the finding
+had) and `to_fingerprint_algo` and `to_fingerprint` (the one it takes). A confirmed move is an
+event, so it is stored, as finding claims already are. A report row whose stated identity was
+the old fingerprint then finds its finding by an exact lookup of the current fingerprint or any
+recorded `from` (traust-core computes a row's finding, D31), and the moves are the audit trail.
+
+- **All four or none, only on `baseline_rewrite`.** A CHECK refuses a partial move, a move on
+  any other reason (or none), a blank field, and a move to the same fingerprint. Existing
+  decisions, and `baseline_rewrite` decisions that confirm no move, keep all four NULL.
+- **Set at insert.** The decision's append-only guard covers the four like every judged column
+  (the script recreates it, declared destructive); the state projection still updates.
+- **Statement identity.** traust-core's `statement_key` covers the four when they are set, so two
+  moves of one finding are two statements, never a retry of one. A key with no move is unchanged.
+- **Views.** `finding-records`' decision serializes the four, null when no move.
+
 ## Attempt-scoped external references
 
 `finding_external_ref.assessment_id` optionally attributes an external link to one

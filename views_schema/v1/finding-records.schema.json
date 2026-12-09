@@ -1249,7 +1249,11 @@
         "ticket",
         "auto_accept_tier",
         "occurred_at",
-        "challenged_cvss_vector"
+        "challenged_cvss_vector",
+        "from_fingerprint_algo",
+        "from_fingerprint",
+        "to_fingerprint_algo",
+        "to_fingerprint"
       ],
       "additionalProperties": false,
       "properties": {
@@ -1379,6 +1383,26 @@
           "type": ["string", "null"],
           "pattern": "^CVSS:(3\\.0|3\\.1|4\\.0)/",
           "description": "The challenged vector the decision holds (decision.challenged_cvss_vector): a proposal Core admitted, a person's countersign of one, or Core's re-application on a new published Base vector. Never a score; null when none."
+        },
+        "from_fingerprint_algo": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "description": "A rebaseline move's prior identity recipe (decision.from_fingerprint_algo): set, with the other three move fields, only on the baseline_rewrite decision that confirms a move; null when the decision records no move."
+        },
+        "from_fingerprint": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "description": "The fingerprint the finding had before the move (decision.from_fingerprint); null when no move."
+        },
+        "to_fingerprint_algo": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "description": "The recipe of the fingerprint the move gives the finding (decision.to_fingerprint_algo); null when no move."
+        },
+        "to_fingerprint": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "description": "The fingerprint the finding takes (decision.to_fingerprint); null when no move."
         }
       }
     },
