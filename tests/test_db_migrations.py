@@ -1203,35 +1203,26 @@ def test_postgres_0010_scopes_the_role_to_reports(postgres_dsn: str, tmp_path: P
     """0010 on a store 0009 already upgraded: a non-report carrying a role fails it whole;
     once the row is corrected it applies, existing rows survive, and a role on a non-report is
     refused on insert and update while the report keeps its stamp."""
-    try:
-        import psycopg
-    except ImportError:
-        skip_postgres("psycopg is not installed")
-    try:
-        conn = _postgres(postgres_dsn)
-    except psycopg.OperationalError:
-        skip_postgres("local database is unavailable")
-        return
+    import psycopg
 
-    for module in MODULES:
-        for path in module.bootstrap_files("postgres"):
-            for statement in module.bootstrap_statements("postgres", path):
-                conn.execute(statement)
-    upgrades = tmp_path / "postgres" / "upgrades"
-    upgrades.mkdir(parents=True)
-    shipped = {path.stem: path for path in migrations.upgrade_files("postgres")}
-    for name, path in shipped.items():
-        if name <= "0009_artifact_role":
-            (upgrades / path.name).write_bytes(path.read_bytes())
-
-    def add(char: str, kind: str, role: str | None = None) -> Any:
-        return conn.execute(
-            "INSERT INTO traust.artifact (digest, kind, uri, role) VALUES (%s, %s, %s, %s)"
-            " RETURNING id",
-            (char * 64, kind, f"file:///{char}", role),
-        ).fetchone()[0]
-
+    # the managed store: setup that fails still closes and drops the database
+    store = _postgres_store(postgres_dsn)
+    conn, _, _ = next(store)
     try:
+        upgrades = tmp_path / "postgres" / "upgrades"
+        upgrades.mkdir(parents=True)
+        shipped = {path.stem: path for path in migrations.upgrade_files("postgres")}
+        for name, path in shipped.items():
+            if name <= "0009_artifact_role":
+                (upgrades / path.name).write_bytes(path.read_bytes())
+
+        def add(char: str, kind: str, role: str | None = None) -> Any:
+            return conn.execute(
+                "INSERT INTO traust.artifact (digest, kind, uri, role) VALUES (%s, %s, %s, %s)"
+                " RETURNING id",
+                (char * 64, kind, f"file:///{char}", role),
+            ).fetchone()[0]
+
         migrations.run_upgrades(conn, "postgres", root=tmp_path)
         report_id = add("a", "report", "baseline")
         triage_id = add("b", "triage", "baseline")
@@ -1255,5 +1246,4 @@ def test_postgres_0010_scopes_the_role_to_reports(postgres_dsn: str, tmp_path: P
             add("c", "triage", "baseline")
         conn.execute("UPDATE traust.artifact SET role = 'cumulative' WHERE id = %s", (report_id,))
     finally:
-        conn.close()
-        _drop_postgres(postgres_dsn)
+        store.close()
