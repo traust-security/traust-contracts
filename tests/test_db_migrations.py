@@ -244,14 +244,23 @@ def test_an_existing_artifact_keeps_its_row_and_admits_only_the_role_stamp(tmp_p
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("DELETE FROM artifact")
     conn.execute("UPDATE artifact SET role = NULL WHERE id = ?", (report_id,))  # revisable
+    # rowid is compared: the update guard itself must refuse the move, so match its message -
+    # neither a uniqueness error nor the delete guard (which an OR REPLACE delete fires only
+    # with recursive triggers on) may stand in for it. Pinned for both settings.
+    guard = "append-only outside the role stamp"
     victim = conn.execute("SELECT rowid FROM artifact WHERE id = ?", (triage_id,)).fetchone()[0]
-    with pytest.raises(sqlite3.IntegrityError):  # rowid is compared: no OR REPLACE trade
-        conn.execute("UPDATE artifact SET rowid = ? WHERE id = ?", (victim, report_id))
-    with pytest.raises(sqlite3.IntegrityError):
-        conn.execute("UPDATE OR REPLACE artifact SET rowid = ? WHERE id = ?", (victim, report_id))
-    assert conn.execute("SELECT id FROM artifact WHERE rowid = ?", (victim,)).fetchall() == [
-        (triage_id,)
-    ]
+    free = conn.execute("SELECT max(rowid) + 1 FROM artifact").fetchone()[0]
+    for recursive in ("OFF", "ON"):
+        conn.execute(f"PRAGMA recursive_triggers = {recursive}")
+        with pytest.raises(sqlite3.IntegrityError, match=guard):  # free rowid: nothing unique
+            conn.execute("UPDATE artifact SET rowid = ? WHERE id = ?", (free, report_id))
+        with pytest.raises(sqlite3.IntegrityError, match=guard):  # occupied: no OR REPLACE trade
+            conn.execute(
+                "UPDATE OR REPLACE artifact SET rowid = ? WHERE id = ?", (victim, report_id)
+            )
+        assert conn.execute("SELECT id FROM artifact WHERE rowid = ?", (victim,)).fetchall() == [
+            (triage_id,)
+        ]
 
 
 DIVERGENCE = json.loads((Path(__file__).parents[1] / "enums/v1/divergence-reason.json").read_text())
