@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS report_row_binding (
     PRIMARY KEY (id),
     UNIQUE (artifact_id, ordinal),
     CHECK (finding_id IS NOT NULL OR review_item_id IS NOT NULL)
-);
+) WITHOUT ROWID;
 
 -- A finding's rows (its page's report row, newest report first).
 CREATE INDEX IF NOT EXISTS idx_report_row_binding_finding
@@ -38,6 +38,8 @@ CREATE INDEX IF NOT EXISTS idx_report_row_binding_review
 -- a held row takes its finding only by settling. An identical retry records nothing, whatever
 -- its conflict clause; any other second row for the same position or id is refused, so
 -- INSERT OR REPLACE never deletes a recorded row (it would, without firing the delete guard).
+-- The table has no rowid (WITHOUT ROWID), so those two keys are every key a replacement
+-- could collide on.
 CREATE TRIGGER IF NOT EXISTS report_row_binding_insert
 BEFORE INSERT ON report_row_binding
 BEGIN

@@ -282,6 +282,11 @@ the row, as the recorded finding or as a new one.
   `ON CONFLICT DO NOTHING`; a second row naming another finding or review for the same position
   is refused. Core's writer reads a report's recorded rows in the admitting transaction and
   inserts only the rows not yet recorded.
+- **Concurrent writers.** On PostgreSQL, inserts for one report serialize on its artifact row
+  (`FOR NO KEY UPDATE`), so a racing retry compares against what the first writer committed.
+  Rows are recorded at `READ COMMITTED` (traust-core's isolation): at a stricter one a snapshot
+  could miss the winner, so the guard refuses the insert. SQLite's table has no rowid, so a
+  replacement has no hidden key to collide on.
 - **Older reports.** A report recorded before `0011` has no rows. Core reads it as it did before,
   and nothing is backfilled.
 - **The upgrade is additive.** `0011` creates the table, its two partial indexes (a finding's

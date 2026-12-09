@@ -39,9 +39,20 @@ CREATE INDEX IF NOT EXISTS idx_report_row_binding_review
 -- report or a vuln scan), and either admitted (its finding) or held (its review), never both:
 -- a held row takes its finding only by settling. An identical retry records nothing, as
 -- ON CONFLICT DO NOTHING would; any other second row for the same position is refused.
+-- Concurrent writers of one report serialize on its artifact row (FOR NO KEY UPDATE, which
+-- the foreign-key checks of other tables' inserts don't wait on), so a retry racing the
+-- admitting transaction compares against what it committed, never against a stale read. That
+-- holds at READ COMMITTED, where each statement reads what has committed; at a stricter
+-- isolation the comparison could read a snapshot without the winner, so the guard refuses
+-- the insert there rather than decide on it.
 CREATE OR REPLACE FUNCTION traust.report_row_binding_insert()
 RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'report_row_binding: rows are recorded at read committed, not %',
+            current_setting('transaction_isolation') USING ERRCODE = 'serialization_failure';
+    END IF;
+    PERFORM 1 FROM traust.artifact WHERE id = NEW.artifact_id FOR NO KEY UPDATE;
     IF (SELECT kind FROM traust.artifact WHERE id = NEW.artifact_id)
         NOT IN ('report', 'vuln-findings') THEN
         RAISE EXCEPTION 'report_row_binding: artifact % holds no findings rows', NEW.artifact_id

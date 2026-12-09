@@ -761,6 +761,105 @@ def test_only_a_report_or_a_vuln_scan_has_bound_rows(
     assert conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 2
 
 
+def test_sqlite_rows_have_no_rowid_a_replacement_could_reuse() -> None:
+    """With a rowid, INSERT OR REPLACE naming an existing rowid but a fresh id and position
+    would delete the recorded row without firing the delete guard. The table has none."""
+    conn = _sqlite()
+    n = _names("sqlite")
+    migrations.run_upgrades(conn, "sqlite")
+    artifact, finding, other, _ = _report_store(conn, n)
+    conn.execute(
+        "INSERT INTO report_row_binding (artifact_id, ordinal, finding_id) VALUES (?, 0, ?)",
+        (artifact, finding),
+    )
+    before = conn.execute("SELECT * FROM report_row_binding").fetchall()
+    (definition,) = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'report_row_binding'"
+    ).fetchone()
+    assert definition.rstrip().endswith("WITHOUT ROWID")
+    with pytest.raises(sqlite3.OperationalError):  # no rowid to name
+        conn.execute(
+            "INSERT OR REPLACE INTO report_row_binding (rowid, id, artifact_id, ordinal,"
+            " finding_id) VALUES (1, ?, ?, 5, ?)",
+            ("00000000-0000-4000-8000-000000000001", artifact, other),
+        )
+    assert conn.execute("SELECT * FROM report_row_binding").fetchall() == before
+
+
+def _second(postgres_dsn: str) -> Any:
+    import psycopg
+
+    return psycopg.connect(postgres_dsn, autocommit=True, dbname="traust_migrations_test")
+
+
+def _racing(conn: Any, statement: str, params: tuple) -> tuple[Any, list[BaseException | None]]:
+    """Run ``statement`` on ``conn`` in a thread; its outcome lands in the returned list."""
+    import threading
+
+    import psycopg
+
+    outcome: list[BaseException | None] = []
+
+    def run() -> None:
+        try:
+            conn.execute(statement, params)
+            outcome.append(None)
+        except psycopg.Error as e:
+            outcome.append(e)
+
+    racer = threading.Thread(target=run)
+    racer.start()
+    return racer, outcome
+
+
+def test_postgres_writers_racing_one_row_compare_against_the_committed_winner(
+    postgres_dsn: str,
+) -> None:
+    """Two transactions insert one report position before either commits. The second waits on
+    the report's artifact, then reads what the first committed: an identical retry records
+    nothing, and another finding is refused, even with ON CONFLICT DO NOTHING. A stricter
+    isolation, whose snapshot could miss the winner, is refused rather than trusted."""
+    import psycopg
+
+    stores = _postgres_store(postgres_dsn)
+    conn, dialect, _ = next(stores)
+    other = _second(postgres_dsn)
+    try:
+        migrations.run_upgrades(conn, dialect)
+        artifact, first, second, _ = _report_store(conn, _names(dialect))
+        insert = (
+            "INSERT INTO traust.report_row_binding (artifact_id, ordinal, finding_id)"
+            " VALUES (%s, %s, %s)"
+        )
+        for ordinal, finding, clause, refused in (
+            (0, first, "", False),  # an identical retry
+            (1, second, " ON CONFLICT DO NOTHING", True),  # a disagreement
+        ):
+            conn.execute("BEGIN")
+            conn.execute(insert, (artifact, ordinal, first))
+            racer, outcome = _racing(other, insert + clause, (artifact, ordinal, finding))
+            racer.join(0.5)
+            assert racer.is_alive(), "the second writer waits on the report's artifact"
+            conn.execute("COMMIT")
+            racer.join(10)
+            [result] = outcome
+            if refused:
+                assert isinstance(result, psycopg.errors.UniqueViolation)
+            else:
+                assert result is None
+        rows = conn.execute(
+            "SELECT ordinal, finding_id FROM traust.report_row_binding ORDER BY ordinal"
+        ).fetchall()
+        assert [tuple(r) for r in rows] == [(0, first), (1, first)]
+        other.execute("BEGIN ISOLATION LEVEL REPEATABLE READ")
+        with pytest.raises(psycopg.errors.SerializationFailure):
+            other.execute(insert, (artifact, 2, first))
+        other.execute("ROLLBACK")
+    finally:
+        other.close()
+        stores.close()
+
+
 def test_0011_is_additive_so_an_unattended_upgrade_applies_it() -> None:
     for dialect in ("sqlite", "postgres"):
         pending = migrations.pending_upgrades(dialect, {})
