@@ -300,6 +300,11 @@ links never move after a report was admitted, which traust-core's computed repor
 reads (D31). A correction or merge of these rows (a feed fix, a case-fold of package names)
 lifts the guard inside its own upgrade transaction and restores it there.
 
+On SQLite an insert that conflicts with a recorded row, on its id or natural key, records
+nothing whatever its conflict clause (a `RAISE(IGNORE)` guard): `REPLACE` would otherwise delete
+the recorded row without firing its delete guard. A store enrolled before the channel takes the
+staged path in [db/v1/migrations](db/v1/migrations/README.md) so the guards are actually created.
+
 ## Attempt-scoped external references
 
 `finding_external_ref.assessment_id` optionally attributes an external link to one

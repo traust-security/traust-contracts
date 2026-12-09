@@ -48,6 +48,17 @@ depends on what the store holds:
 
 Either way, never repair or re-stamp such a store by hand.
 
+## Rolling out append-only advisories (`0012_advisory_append_only.sql`)
+
+The script adds guards and no column, so nothing in a store's shape says whether it ran.
+
+- **Fresh database, or already stamped at `0011`:** run the channel as usual; `0012` is the
+  only pending script, and it declares no destructive work.
+- **Populated but not enrolled:** stamping presumes the store current and runs no SQL, so a
+  store enrolled with the `0012` pair is stamped as guarded without the guards. Enroll with
+  the **`0011` Core/contracts pair** first, confirm `0001`-`0011` are stamped, then upgrade
+  with the `0012` pair so the script runs.
+
 ## Rolling back
 
 There is no database rollback, by design. A deployment rolls back by

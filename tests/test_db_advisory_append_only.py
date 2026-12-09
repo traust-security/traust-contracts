@@ -6,6 +6,7 @@ still records a new row and leaves a recorded one alone."""
 from __future__ import annotations
 
 import sqlite3
+import uuid
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -20,9 +21,8 @@ from traust_contracts.v1.storage import sql as storage_sql
 
 MODULES = (storage_sql, ops_sql, ledger_sql)
 SCRIPT = "0012_advisory_append_only"
-# its own database: test_db_migrations.py owns traust_migrations_test, and loadfile may run
-# the two files on different workers
-DATABASE = "traust_advisory_guards_test"
+# a database of this run's own: never one another run (or test file) on the server uses
+DATABASE = f"traust_advisory_guards_{uuid.uuid4().hex[:12]}"
 
 
 @pytest.fixture(params=["sqlite", "postgres"])
@@ -39,7 +39,6 @@ def store(request: pytest.FixtureRequest) -> Iterator[tuple[Any, str]]:
 
     dsn = request.getfixturevalue("postgres_dsn")
     with psycopg.connect(dsn, autocommit=True) as admin:
-        admin.execute(f"DROP DATABASE IF EXISTS {DATABASE}")
         admin.execute(f"CREATE DATABASE {DATABASE}")
     try:
         conn = psycopg.connect(dsn, autocommit=True, dbname=DATABASE)
@@ -104,6 +103,16 @@ def _feed(conn: Any, dialect: str) -> dict[str, Any]:
     return {**ids, "package": package}
 
 
+def _triggers(conn: Any, table: str) -> set[str]:
+    return {
+        row[0]
+        for row in conn.execute(
+            "SELECT tgname FROM pg_trigger WHERE tgrelid = %s::regclass AND NOT tgisinternal",
+            (f"traust.{table}",),
+        )
+    }
+
+
 def _refused(conn: Any, error: type[Exception], statement: str, params: tuple = ()) -> None:
     with pytest.raises(error):  # both stores autocommit: a refusal poisons nothing
         conn.execute(statement, params)
@@ -155,6 +164,7 @@ def test_an_alias_never_moves_to_another_canonical_advisory(store: tuple[Any, st
     _refused(conn, guard, f"DELETE FROM {advisory} WHERE identifier = 'CVE-2099-0002'")
     if dialect == "postgres":
         _refused(conn, guard, f"TRUNCATE {advisory} CASCADE")
+        assert "advisory_reject_truncate" in _triggers(conn, "advisory")
     canonical = conn.execute(
         f"SELECT alias_of_id FROM {advisory} WHERE identifier = 'CVE-2099-0001'"
     ).fetchone()[0]
@@ -168,8 +178,10 @@ def test_a_package_link_is_never_removed_or_moved(store: tuple[Any, str]) -> Non
     feed = _feed(conn, dialect)
     _refused(conn, guard, f"DELETE FROM {links}")
     _refused(conn, guard, f"UPDATE {links} SET advisory_id = {m}", (feed["CVE-2099-0002"],))
-    if dialect == "postgres":
-        _refused(conn, guard, f"TRUNCATE {links}")
+    if dialect == "postgres":  # nothing references a link: only its own guard can refuse
+        with pytest.raises(guard, match=r"traust\.advisory_package rows are append-only"):
+            conn.execute(f"TRUNCATE {links}")
+        assert "advisory_package_reject_truncate" in _triggers(conn, "advisory_package")
     assert conn.execute(f"SELECT count(*) FROM {links}").fetchone()[0] == 1
 
 
@@ -204,6 +216,40 @@ def test_get_or_add_still_records_a_new_row_and_leaves_a_recorded_one(
         f"UPDATE {advisory} SET published_at = '2099-01-01T00:00:00Z' WHERE identifier = {m}",
         ("CVE-2099-0004",),
     )
+
+
+def test_sqlite_replace_never_rewrites_a_recorded_row() -> None:
+    """SQLite's REPLACE conflict policy deletes the conflicting row without firing its delete
+    guard (unless recursive triggers are on), so an insert that conflicts with a recorded row
+    records nothing, whatever its conflict clause: the recorded row stands."""
+    conn = bootstrap_namespaces_sqlite(*MODULES)
+    conn.isolation_level = None
+    try:
+        migrations.run_upgrades(conn, "sqlite")
+        feed = _feed(conn, "sqlite")
+        for recursive in ("OFF", "ON"):
+            conn.execute(f"PRAGMA recursive_triggers = {recursive}")
+            before = {
+                table: conn.execute(f"SELECT * FROM {table} ORDER BY id").fetchall()
+                for table in ("advisory", "advisory_package")
+            }
+            conn.execute(  # re-point an alias by replacement
+                "INSERT OR REPLACE INTO advisory (identifier, alias_of_id) VALUES (?, ?)",
+                ("CVE-2099-0001", feed["CVE-2099-0002"]),
+            )
+            conn.execute(
+                "REPLACE INTO advisory_package (advisory_id, package_id) VALUES (?, ?)",
+                (feed["GHSA-aaaa-bbbb-cccc"], feed["package"]),
+            )
+            conn.execute(  # a plain duplicate is a no-op too, as DO NOTHING would make it
+                "INSERT INTO advisory (identifier) VALUES ('CVE-2099-0002')"
+            )
+            for table, rows in before.items():
+                assert conn.execute(f"SELECT * FROM {table} ORDER BY id").fetchall() == rows
+        conn.execute("INSERT OR REPLACE INTO advisory (identifier) VALUES ('CVE-2099-0005')")
+        assert conn.execute("SELECT count(*) FROM advisory").fetchone()[0] == 4  # a new row
+    finally:
+        conn.close()
 
 
 def test_0012_is_additive_so_an_unattended_upgrade_applies_it() -> None:

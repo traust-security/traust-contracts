@@ -8,6 +8,27 @@
 -- update admitted they never fire. A future correction or merge of these rows (a feed fix, a
 -- case-fold of package names) lifts the guard inside its own upgrade transaction and
 -- restores it there, as the channel allows. Additive only: no row changes.
+-- SQLite's REPLACE conflict policy deletes a conflicting row without firing its delete guard
+-- (unless recursive triggers are on), so an insert that conflicts with a recorded row, on its
+-- id or its natural key, records nothing whatever its conflict clause: the same outcome as
+-- core's ON CONFLICT DO NOTHING, and the recorded row stands. (PostgreSQL has no REPLACE.)
+CREATE TRIGGER IF NOT EXISTS advisory_reject_replace
+BEFORE INSERT ON advisory
+WHEN EXISTS (SELECT 1 FROM advisory WHERE id = NEW.id OR identifier = NEW.identifier)
+BEGIN
+  SELECT RAISE(IGNORE);
+END;
+
+CREATE TRIGGER IF NOT EXISTS advisory_package_reject_replace
+BEFORE INSERT ON advisory_package
+WHEN EXISTS (
+    SELECT 1 FROM advisory_package
+    WHERE id = NEW.id OR (advisory_id = NEW.advisory_id AND package_id = NEW.package_id)
+)
+BEGIN
+  SELECT RAISE(IGNORE);
+END;
+
 CREATE TRIGGER IF NOT EXISTS advisory_reject_update
 BEFORE UPDATE ON advisory BEGIN
   SELECT RAISE(ABORT, 'advisory rows are append-only');
