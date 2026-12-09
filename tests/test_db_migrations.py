@@ -186,10 +186,11 @@ def test_an_existing_finding_keeps_its_row_and_has_no_current_validity_until_sta
 
 
 def test_an_existing_artifact_keeps_its_row_and_admits_only_the_role_stamp(tmp_path: Path) -> None:
-    """0009 on a store that already holds report artifacts: the rows survive unchanged with
+    """0009 on a store that already holds artifacts: the rows survive unchanged with
     no role (NULL - no answer) until core's data channel stamps them, the role column is
-    checked against the baseline/cumulative vocabulary, the append-only guard admits a
-    role-only update and nothing else, and a delete stays refused."""
+    checked against the kind-scoped baseline/cumulative vocabulary, the append-only guard
+    admits a role-only update and nothing else, a delete stays refused, and the hidden
+    rowid cannot be traded away by UPDATE OR REPLACE."""
     conn = _sqlite()
     shipped = {path.stem: path for path in migrations.upgrade_files("sqlite")}
     script = shipped["0009_artifact_role"]
@@ -204,26 +205,64 @@ def test_an_existing_artifact_keeps_its_row_and_admits_only_the_role_stamp(tmp_p
         + "a" * 64
         + "', 'report', 'file:///a')"
     )
-    before = conn.execute("SELECT * FROM artifact").fetchall()
+    conn.execute(
+        "INSERT INTO artifact (digest, kind, uri) VALUES ('"
+        + "b" * 64
+        + "', 'triage', 'file:///b')"
+    )
+    before = conn.execute("SELECT * FROM artifact ORDER BY digest").fetchall()
 
     (upgrades / script.name).write_bytes(script.read_bytes())
     applied = migrations.run_upgrades(conn, "sqlite", root=tmp_path)
 
     assert [u.name for u in applied] == ["0009_artifact_role"]
-    after = conn.execute("SELECT * FROM artifact").fetchall()
+    after = conn.execute("SELECT * FROM artifact ORDER BY digest").fetchall()
     assert [row[:-1] for row in after] == before
-    assert [row[-1] for row in after] == [None]
+    assert [row[-1] for row in after] == [None, None]
     columns = [row[1] for row in conn.execute("PRAGMA table_info(artifact)")]
     assert "role" in columns
-    conn.execute("UPDATE artifact SET role = 'baseline'")  # the carve-out admits the stamp
-    assert conn.execute("SELECT role FROM artifact").fetchall() == [("baseline",)]
+    report_id = conn.execute("SELECT id FROM artifact WHERE kind = 'report'").fetchone()[0]
+    triage_id = conn.execute("SELECT id FROM artifact WHERE kind = 'triage'").fetchone()[0]
+    with pytest.raises(sqlite3.IntegrityError):  # the vocabulary is kind-scoped
+        conn.execute("UPDATE artifact SET role = 'baseline' WHERE id = ?", (triage_id,))
+    with pytest.raises(sqlite3.IntegrityError):  # a non-report cannot arrive carrying a role
+        conn.execute(
+            "INSERT INTO artifact (digest, kind, uri, role)"
+            " VALUES (?, 'triage', 'file:///c', 'baseline')",
+            ("c" * 64,),
+        )
+    conn.execute("UPDATE artifact SET role = 'baseline' WHERE id = ?", (report_id,))
+    assert conn.execute("SELECT role FROM artifact WHERE id = ?", (report_id,)).fetchall() == [
+        ("baseline",)
+    ]
     with pytest.raises(sqlite3.IntegrityError):
-        conn.execute("UPDATE artifact SET role = 'standard'")
+        conn.execute("UPDATE artifact SET role = 'standard' WHERE id = ?", (report_id,))
+    conn.execute("UPDATE artifact SET role = 'cumulative' WHERE id = ?", (report_id,))
+    assert conn.execute("SELECT role FROM artifact WHERE id = ?", (report_id,)).fetchall() == [
+        ("cumulative",)
+    ]
     with pytest.raises(sqlite3.IntegrityError):  # the guard still refuses any other column
-        conn.execute("UPDATE artifact SET uri = 'file:///elsewhere'")
+        conn.execute("UPDATE artifact SET uri = 'file:///elsewhere' WHERE id = ?", (report_id,))
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("DELETE FROM artifact")
-    conn.execute("UPDATE artifact SET role = NULL")  # the stamp is revisable by the channel
+    conn.execute("UPDATE artifact SET role = NULL WHERE id = ?", (report_id,))  # revisable
+    # rowid is compared: the update guard itself must refuse the move, so match its message -
+    # neither a uniqueness error nor the delete guard (which an OR REPLACE delete fires only
+    # with recursive triggers on) may stand in for it. Pinned for both settings.
+    guard = "append-only outside the role stamp"
+    victim = conn.execute("SELECT rowid FROM artifact WHERE id = ?", (triage_id,)).fetchone()[0]
+    free = conn.execute("SELECT max(rowid) + 1 FROM artifact").fetchone()[0]
+    for recursive in ("OFF", "ON"):
+        conn.execute(f"PRAGMA recursive_triggers = {recursive}")
+        with pytest.raises(sqlite3.IntegrityError, match=guard):  # free rowid: nothing unique
+            conn.execute("UPDATE artifact SET rowid = ? WHERE id = ?", (free, report_id))
+        with pytest.raises(sqlite3.IntegrityError, match=guard):  # occupied: no OR REPLACE trade
+            conn.execute(
+                "UPDATE OR REPLACE artifact SET rowid = ? WHERE id = ?", (victim, report_id)
+            )
+        assert conn.execute("SELECT id FROM artifact WHERE rowid = ?", (victim,)).fetchall() == [
+            (triage_id,)
+        ]
 
 
 DIVERGENCE = json.loads((Path(__file__).parents[1] / "enums/v1/divergence-reason.json").read_text())
