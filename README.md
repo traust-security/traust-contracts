@@ -546,10 +546,52 @@ severity — `computed` (the vector's band; the score, never a word, labels what
 The block is null when no occurrence reported the finding; a computed basis always carries the
 severity it computed, and an effective severity never rides beside an unrated one. For an
 advisory-backed finding the block also carries every authority's kept statement
-(`authority_scores`: source, version, vector, score, band, scorer, document, when fetched), the
-one `selected` by traust-core's precedence (NIST, the GitHub-reviewed advisory, the CNA, an ADP,
-Red Hat, then the scanner; 3.x before 4.0; `reason: precedence`), and `conflict` when two
-authorities' same-version 3.x bands differ. A selected statement always has a score and band. A
+(`authority_scores`: source, version, vector, score, band, scorer, document, when fetched, the
+vendor `publisher`, and the `product_scope` of a vendor's CSAF/VEX score as it bears on the
+finding), the one `selected` by traust-core's precedence, and `conflict` when two authorities'
+same-version 3.x bands differ. Precedence (`reason: precedence` either way): a vendor's score
+with a product that matched the finding's package comes first; when several vendor scores
+matched, the score for the finding's platform (its image or product CPE) when traust-core knows
+it, otherwise the highest matching vendor score, never a lower one. Otherwise NIST, the
+GitHub-reviewed advisory, the CNA, an ADP, the vendor, then the scanner among the statements
+scoped to no product; 3.x before 4.0. A vendor score that matched nothing is kept but never
+selected, and `selected` is null when no statement is eligible. The `vendor` source is any
+publisher's own statement (its CVE record or CSAF/VEX document); `publisher` names it as CSAF's
+`document.publisher` does (`name`, and the absolute `namespace` URL that identifies it), never
+null for the vendor and always null for every other source. `conflict` compares only the
+statements eligible for the finding (scoped to no product, or with a product that matched its
+package), and two vendor statements are two authorities when their namespaces differ.
+A `product_scope` carries only what matched, never the vendor's whole scope: one vendor
+document can score tens of thousands of products, and every finding of its advisory would
+repeat them. It holds `matched`, the ids of the scored products whose package URL, their own
+or their component's (a relationship's `product_reference`, never its platform end), matched the
+finding's package; a CPE names a platform, which picks among matched products, and never matches
+the package itself; `products`, every product those name, keyed by id (the matched
+ones and every product their relationships reference, down to the leaves), each once with its
+package URL, CPE and the relationship (category and both ends' ids) that defines it; and
+`scored_count`, how many products the score covers, matched or not. The full scope stays in
+traust-core's stored authority build. A vendor score that matched nothing keeps its scope with
+`matched` and `products` empty and its `scored_count`: never null, since null is a statement
+scoped to no product, which is eligible. A selected product-scoped vendor statement always has
+a matched product; a vendor's CVE-wide statement (`product_scope: null`) can still be selected
+by the normal order. The match is against the finding's package, so every occurrence and
+container row of the finding shares one scope: a row's selection for its image picks among the
+matched products by their relationships' platform, and anything that needs an unmatched product
+reads traust-core's stored authority build, never a view's `authority_scores`. A product's
+package URL matches the finding's only with the same type, namespace and name, so a
+distribution's package never takes another distribution's score: `pkg:rpm/vendor-a/x` never
+matches `pkg:rpm/vendor-b/x`, though the two share the name `x`. Only an advisory-backed finding
+carries authority statements, and traust-core identifies one by its advisory and package (its
+exposure key), whose package carries the package URL's namespace where the URL names a
+distribution; so a finding that carries a vendor's scope never spans two distributions, and the
+same name from another distribution is another finding. That every id
+resolves, that `products` names nothing else, that `scored_count` is
+at least the matched count, and whether a scored product matches the finding's package, are
+traust-core's. Each identifier is null when the tree gives
+none; a CPE is checked as CSAF 2.0 checks it (anchored at both ends) and a purl needs a name;
+neither takes whitespace, a trailing newline included. `product_scope` is null for a statement
+scoped to no product, and always null for a source other than the vendor.
+A selected statement always has a score and band. A
 basis of `authority` means the effective severity equals the selected statement's band, so it
 requires that statement (an authority's, never the scanner's) and at least one kept statement;
 that the selected one is among them is Core's to keep, since a schema can't compare the two. The
@@ -832,7 +874,32 @@ the score and band traust-core's calculator computes from that vector are what a
 trusts. traust-core refuses a decision carrying both a `severity` and a
 `challenged_cvss_vector` on every path that writes one: an assessment's proposal, a person's
 countersign through the service or REST, a restatement and its own re-application. A lowering
-still waits for a person's countersign before the finding counts at it.
+still waits for a person's countersign before the finding counts at it. When no eligible
+published Base remains (no authority statement selected and no vector of the report's own, which
+traust-core otherwise takes as the Base, as the scanner's selected statement: no source has a score, or every scored statement is a
+vendor's that matched nothing), the finding view keeps an environmental challenge recorded with
+status `awaiting_base`: it is not applied, nothing is selected, no eligible scored authority
+statement (scoped to no product, or a vendor's with a matched product) is kept, no band is
+computed, and the finding is unscored at the published
+level (a score the report stated with no vector stays visible; a scanner word or a judgement may
+still label it).
+When a Base returns, traust-core re-applies it and checks its direction again.
+
+## Advisory-backed findings
+
+A report or vuln-findings finding that files a scanner-matched advisory (a CVE, GHSA or
+other OSV id matched to a dependency, package or image) sets `advisory_backed: true` and
+carries the `finding.dependency` block; a finding the audit found in the code itself omits
+the marker. traust-core's report checks use the marker, never the finding's prose, to require
+the block on new reports.
+
+A filed match whose impact row says `version_not_in_range` or `not_imported` would be a
+`not_affected` entry, unless the evidence doesn't settle it: the sources' affected ranges
+disagree on the installed version, the advisory's other ecosystems have no coverage rule, or
+the row's verdict contradicts the in-range installed version. Its `dependency.gap` is then
+`undetermined` (one of traust-core's impact gap states), beside the row's `classification`
+and `impact_artifact`; the schema refuses a gap anywhere else, and a `not_affected` entry
+never carries one. The producer that files the match writes it.
 
 ## PQC vendor claims
 

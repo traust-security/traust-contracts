@@ -25,6 +25,8 @@ class ScanMetadata(ContractModel):
 class ScanFinding(ContractModel):
     """A vuln-scan finding (unverified candidate)."""
 
+    explicit_null_fields = frozenset({"advisory_backed"})
+
     id: str
     file: str
     line: int | None
@@ -39,6 +41,7 @@ class ScanFinding(ContractModel):
     exploit_scenario: str | None = None
     confidence_reason: str | None = None
     cvss: CVSS | None = None
+    advisory_backed: bool | None = Field(default=None, strict=True)
     dependency: DependencyProvenance | None = None
 
 

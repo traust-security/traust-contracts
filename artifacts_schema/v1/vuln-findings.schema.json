@@ -192,7 +192,12 @@
       "properties": {
         "dependency": {
           "$ref": "report.schema.json#/$defs/finding/properties/dependency",
-          "description": "The match, in the finding.dependency shape: advisory, module, ecosystem, installed_version, and the classification and impact_artifact that eliminate it."
+          "description": "The match, in the finding.dependency shape: advisory, module, ecosystem, installed_version, and the classification and impact_artifact that eliminate it. Never a gap: an undetermined match is filed, never eliminated.",
+          "not": {
+            "required": [
+              "gap"
+            ]
+          }
         },
         "reference": {
           "type": "string",
@@ -307,6 +312,10 @@
         "cvss": {
           "$ref": "report.schema.json#/$defs/finding/properties/cvss",
           "description": "The finding's CVSS vector, the same block as a report finding's: metrics chosen by FIRST's definitions, or for an advisory-backed finding the selected authority's vector verbatim. traust-core computes the score at intake."
+        },
+        "advisory_backed": {
+          "$ref": "report.schema.json#/$defs/finding/properties/advisory_backed",
+          "description": "The finding is an advisory-backed match, the same marker as a report finding's: it carries `dependency`."
         },
         "dependency": {
           "$ref": "report.schema.json#/$defs/finding/properties/dependency",

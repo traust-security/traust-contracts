@@ -45,3 +45,13 @@ class ContractModel(BaseModel):
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:
         return cls.model_validate(data)
+
+
+class CrossFieldModel(ContractModel):
+    """A contract model whose cross-field rules hold after every assignment: the candidate
+    state is validated before the instance changes, since an after validator can't roll back."""
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name in type(self).model_fields:
+            type(self).model_validate({**dict(self), name: value})
+        super().__setattr__(name, value)

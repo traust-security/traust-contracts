@@ -148,6 +148,9 @@
         "passes": {
           "$ref": "report.schema.json#/$defs/finding/properties/passes"
         },
+        "advisory_backed": {
+          "$ref": "report.schema.json#/$defs/finding/properties/advisory_backed"
+        },
         "dependency": {
           "$ref": "report.schema.json#/$defs/finding/properties/dependency"
         }

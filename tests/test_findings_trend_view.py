@@ -435,7 +435,7 @@ def test_accepted_severities_match_the_severity_registry() -> None:
     assert accepted["properties"]["severity"]["enum"] == [*registry, None]
 
 
-@pytest.mark.parametrize("source", ["nist", "ghsa", "cna", "adp", "red-hat", "scanner"])
+@pytest.mark.parametrize("source", ["nist", "ghsa", "cna", "adp", "vendor", "scanner"])
 def test_the_cvss_source_is_an_authority_or_the_scanner(
     validator: Draft202012Validator, document: dict[str, Any], source: str
 ) -> None:
@@ -459,7 +459,7 @@ def test_a_score_and_its_source_come_together(
         validator.validate(document)
 
 
-@pytest.mark.parametrize("source", ["osv", "NIST", ""])
+@pytest.mark.parametrize("source", ["osv", "NIST", "", "red-hat"])  # vendor-neutral since #214
 def test_an_unknown_cvss_source_is_rejected(
     validator: Draft202012Validator, document: dict[str, Any], source: str
 ) -> None:
