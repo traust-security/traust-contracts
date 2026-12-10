@@ -1,7 +1,10 @@
 -- Which packages a published vulnerability affects: the advisory sweep
 -- surface.
 --
--- Mutable table. Affected-version ranges stay in the artifact; this row says
+-- Append-only from the upgrade channel's
+-- migrations/<dialect>/upgrades/0012_advisory_append_only.sql, which adds the
+-- reject-mutation guards this baseline predates (its touch trigger then never
+-- fires). Affected-version ranges stay in the artifact; this row says
 -- only "advisory A touches package P".
 CREATE TABLE IF NOT EXISTS traust.advisory_package (
     id UUID NOT NULL DEFAULT gen_random_uuid(),

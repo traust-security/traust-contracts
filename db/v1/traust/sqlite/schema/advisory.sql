@@ -1,7 +1,10 @@
 -- A published vulnerability: CVE / GHSA / OSV identifiers of one issue, one
 -- canonical row plus aliases pointing at it.
 --
--- Mutable table. alias_of_id self-references the canonical advisory
+-- Append-only from the upgrade channel's
+-- migrations/<dialect>/upgrades/0012_advisory_append_only.sql, which adds the
+-- reject-mutation guards this baseline predates (its touch trigger then never
+-- fires). alias_of_id self-references the canonical advisory
 -- (null = canonical). Affected-version ranges stay in the artifact, not here.
 CREATE TABLE IF NOT EXISTS advisory (
     id TEXT NOT NULL DEFAULT (uuid()),
