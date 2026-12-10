@@ -209,3 +209,107 @@ def test_a_move_is_fixed_at_insert(store: tuple[Any, str]) -> None:
         f"SELECT {', '.join(MOVE)} FROM {decision} WHERE statement_key = 'moved'"
     ).fetchone()
     assert tuple(row) == A_MOVE
+
+
+def test_a_recorded_move_is_never_deleted(store: tuple[Any, str]) -> None:
+    """A decision, a move's included, is never deleted (PostgreSQL had no delete guard on
+    decision since 0002 recreated its update guard alone), nor truncated."""
+    conn, dialect = store
+    migrations.run_upgrades(conn, dialect)
+    _, guard = _errors(dialect)
+    decision = _t(dialect, "decision")
+    finding = _finding(conn, dialect)
+    conn.execute(_insert(dialect), (finding, "moved", "baseline_rewrite", *A_MOVE))
+    with pytest.raises(guard):
+        conn.execute(f"DELETE FROM {decision} WHERE statement_key = 'moved'")
+    if dialect == "postgres":
+        with pytest.raises(guard):
+            conn.execute(f"TRUNCATE {decision} CASCADE")
+    assert conn.execute(f"SELECT count(*) FROM {decision}").fetchone()[0] == 1
+
+
+def test_sqlite_move_fields_are_text() -> None:
+    """A fingerprint bound as bytes would be stored as a BLOB that no text lookup matches."""
+    conn = bootstrap_namespaces_sqlite(*MODULES)
+    conn.isolation_level = None
+    try:
+        migrations.run_upgrades(conn, "sqlite")
+        finding = _finding(conn, "sqlite")
+        for n in range(4):
+            move = tuple(v.encode() if i == n else v for i, v in enumerate(A_MOVE))
+            with pytest.raises(sqlite3.IntegrityError):
+                conn.execute(_insert("sqlite"), (finding, f"b{n}", "baseline_rewrite", *move))
+        assert conn.execute("SELECT count(*) FROM decision").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+def test_sqlite_replace_never_rewrites_a_recorded_decision() -> None:
+    """SQLite's REPLACE deletes a conflicting row without firing its delete guard (recursive
+    triggers off). A conflict on a recorded decision's id or (finding, statement_key) records
+    nothing whatever its conflict clause, so a retry stays a no-op; a replacement naming its
+    rowid, or any row placed at a nonpositive rowid, is refused. New decisions still record."""
+    conn = bootstrap_namespaces_sqlite(*MODULES)
+    conn.isolation_level = None
+    try:
+        migrations.run_upgrades(conn, "sqlite")
+        finding = _finding(conn, "sqlite")
+        conn.execute(_insert("sqlite"), (finding, "moved", "baseline_rewrite", *A_MOVE))
+        rowid = conn.execute("SELECT rowid FROM decision").fetchone()[0]
+        other = ("v2", "c" * 64, "v3", "d" * 64)
+        for recursive in ("OFF", "ON"):
+            conn.execute(f"PRAGMA recursive_triggers = {recursive}")
+            before = conn.execute("SELECT rowid, * FROM decision ORDER BY id").fetchall()
+            replace = _insert("sqlite").replace("INSERT INTO", "INSERT OR REPLACE INTO")
+            conn.execute(replace, (finding, "moved", "baseline_rewrite", *other))
+            conn.execute(
+                _insert("sqlite") + " ON CONFLICT (finding_id, statement_key) DO NOTHING",
+                (finding, "moved", "baseline_rewrite", *other),
+            )
+            with pytest.raises(sqlite3.IntegrityError, match="rowid"):
+                conn.execute(
+                    "REPLACE INTO decision (rowid, finding_id, statement_key, actor, occurred_at)"
+                    " VALUES (?, ?, 'other', 'machine:core', '2099-01-01T00:00:00Z')",
+                    (rowid, finding),
+                )
+            for bad in (-1, 0, -5):
+                with pytest.raises(sqlite3.IntegrityError, match="rowid"):
+                    conn.execute(
+                        "INSERT INTO decision (rowid, finding_id, statement_key, actor,"
+                        " occurred_at) VALUES (?, ?, ?, 'machine:core', '2099-01-01T00:00:00Z')",
+                        (bad, finding, f"neg{bad}{recursive}"),
+                    )
+            assert conn.execute("SELECT rowid, * FROM decision ORDER BY id").fetchall() == before
+        conn.execute(_insert("sqlite"), (finding, "next", "baseline_rewrite", *other))
+        assert conn.execute("SELECT count(*) FROM decision").fetchone()[0] == 2
+    finally:
+        conn.close()
+
+
+def test_sqlite_0013_refuses_a_store_holding_a_decision_at_a_nonpositive_rowid(
+    tmp_path: Path,
+) -> None:
+    """A decision already at a nonpositive rowid would sit outside the replace guard: 0013
+    refuses to apply there and stamps nothing, and applies once the row is moved."""
+    conn = bootstrap_namespaces_sqlite(*MODULES)
+    conn.isolation_level = None
+    try:
+        shipped = {path.stem: path for path in migrations.upgrade_files("sqlite")}
+        upgrades = tmp_path / "sqlite" / "upgrades"
+        upgrades.mkdir(parents=True)
+        for name, path in shipped.items():
+            if name < SCRIPT:
+                (upgrades / path.name).write_bytes(path.read_bytes())
+        migrations.run_upgrades(conn, "sqlite", root=tmp_path)
+        finding = _finding(conn, "sqlite")
+        conn.execute(
+            "INSERT INTO decision (rowid, finding_id, statement_key, actor, occurred_at)"
+            " VALUES (-1, ?, 'k', 'machine:core', '2099-01-01T00:00:00Z')",
+            (finding,),
+        )
+        (upgrades / shipped[SCRIPT].name).write_bytes(shipped[SCRIPT].read_bytes())
+        with pytest.raises(migrations.MigrationError, match=SCRIPT):
+            migrations.run_upgrades(conn, "sqlite", root=tmp_path)
+        assert SCRIPT not in {row[0] for row in conn.execute("SELECT name FROM db_upgrade")}
+    finally:
+        conn.close()

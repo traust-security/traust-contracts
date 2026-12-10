@@ -326,7 +326,18 @@ recorded `from` (traust-core computes a row's finding, D31), and the moves are t
   (the script recreates it, declared destructive); the state projection still updates.
 - **Statement identity.** traust-core's `statement_key` covers the four when they are set, so two
   moves of one finding are two statements, never a retry of one. A key with no move is unchanged.
-- **Views.** `finding-records`' decision serializes the four, null when no move.
+- **Never deleted or replaced.** A decision has a delete guard on both dialects (on PostgreSQL
+  since this upgrade: `0002` had left only the update guard). On SQLite, an insert conflicting
+  with a recorded decision's id or statement records nothing, a replacement naming a recorded
+  rowid is refused, and no decision is placed at a nonpositive rowid, as on the advisory tables.
+  SQLite's move columns hold text only, so a bytes binding never stores an unmatchable BLOB.
+- **One owner for an old identity.** The unique `(repository_id, fingerprint_algo, fingerprint)`
+  covers current identities only, so after finding A moves from X, finding B may later take X.
+  A report row stated as X then names the finding that held X when the report was admitted:
+  A before A's move decision was recorded, B once B held it. traust-core resolves it as of the
+  report's admission, from the move decisions' times, and never picks between two at once.
+- **Views.** `finding-records`' decision serializes the four, null when no move; its schema
+  holds the same rule as the CHECK (all four or none, and a move only on `baseline_rewrite`).
 
 ## Attempt-scoped external references
 

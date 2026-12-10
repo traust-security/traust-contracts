@@ -14,18 +14,32 @@
 -- destructive: recreate the decision append-only guard (0007's, with 0002's projection
 -- carve-out) so the four move columns are covered: an update that changes one aborts like
 -- every other judged column.
-ALTER TABLE decision
-    ADD COLUMN from_fingerprint_algo TEXT CHECK (from_fingerprint_algo <> '');
+-- The store holds no decision at a nonpositive rowid, or this script stops here (abs() of the
+-- smallest integer is SQLite's integer overflow error) and the runner applies nothing: such a
+-- row would sit outside the replace guard below. Move it to a positive rowid first.
+SELECT CASE WHEN EXISTS (SELECT 1 FROM decision WHERE rowid <= 0)
+    THEN abs(-9223372036854775808) END;
 
 ALTER TABLE decision
-    ADD COLUMN from_fingerprint TEXT CHECK (from_fingerprint <> '');
+    ADD COLUMN from_fingerprint_algo TEXT CHECK (
+        from_fingerprint_algo IS NULL OR (typeof(from_fingerprint_algo) = 'text' AND from_fingerprint_algo <> '')
+    );
 
 ALTER TABLE decision
-    ADD COLUMN to_fingerprint_algo TEXT CHECK (to_fingerprint_algo <> '');
+    ADD COLUMN from_fingerprint TEXT CHECK (
+        from_fingerprint IS NULL OR (typeof(from_fingerprint) = 'text' AND from_fingerprint <> '')
+    );
+
+ALTER TABLE decision
+    ADD COLUMN to_fingerprint_algo TEXT CHECK (
+        to_fingerprint_algo IS NULL OR (typeof(to_fingerprint_algo) = 'text' AND to_fingerprint_algo <> '')
+    );
 
 -- the move's rule, on its last column: all four or none, only on baseline_rewrite, from != to
 ALTER TABLE decision
-    ADD COLUMN to_fingerprint TEXT CHECK (to_fingerprint <> '') CHECK (
+    ADD COLUMN to_fingerprint TEXT CHECK (
+        to_fingerprint IS NULL OR (typeof(to_fingerprint) = 'text' AND to_fingerprint <> '')
+    ) CHECK (
         (
             from_fingerprint_algo IS NULL AND from_fingerprint IS NULL
             AND to_fingerprint_algo IS NULL AND to_fingerprint IS NULL
@@ -71,4 +85,35 @@ WHEN (
 )
 BEGIN
   SELECT RAISE(ABORT, 'decision rows are append-only outside the state projection');
+END;
+
+-- SQLite's REPLACE deletes a conflicting row without firing its delete guard (unless recursive
+-- triggers are on). An insert conflicting with a recorded decision, on its id or its statement
+-- (finding_id, statement_key), records nothing whatever its conflict clause: the outcome of
+-- core's ON CONFLICT DO NOTHING, so a retry stays a no-op and a recorded move stands.
+CREATE TRIGGER IF NOT EXISTS decision_reject_replace
+BEFORE INSERT ON decision
+WHEN EXISTS (
+    SELECT 1 FROM decision
+    WHERE id = NEW.id OR (finding_id = NEW.finding_id AND statement_key = NEW.statement_key)
+)
+BEGIN
+  SELECT RAISE(IGNORE);
+END;
+
+-- A replacement keyed only on the hidden rowid is refused. SQLite hands a BEFORE INSERT trigger
+-- rowid -1 when the writer names none, so only a positive rowid is compared, and no decision is
+-- ever placed at a nonpositive rowid (the check above and the AFTER INSERT guard below).
+CREATE TRIGGER IF NOT EXISTS decision_reject_rowid_replace
+BEFORE INSERT ON decision
+WHEN NEW.rowid > 0 AND EXISTS (SELECT 1 FROM decision WHERE rowid = NEW.rowid)
+BEGIN
+  SELECT RAISE(ABORT, 'decision rows are append-only: a recorded rowid is never replaced');
+END;
+
+CREATE TRIGGER IF NOT EXISTS decision_reject_nonpositive_rowid
+AFTER INSERT ON decision
+WHEN NEW.rowid <= 0
+BEGIN
+  SELECT RAISE(ABORT, 'decision rows are append-only: no row is placed at a nonpositive rowid');
 END;

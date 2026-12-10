@@ -65,3 +65,11 @@ WHEN (
     OR NEW.to_fingerprint IS DISTINCT FROM OLD.to_fingerprint
 )
 EXECUTE FUNCTION traust.reject_mutation();
+
+-- A decision is never deleted: 0002 recreated decision_reject_mutation as an update guard only,
+-- which left PostgreSQL decisions deletable; a recorded move is the only record of the identity
+-- a finding had. A separate delete guard, so the update guard's projection carve-out never
+-- admits a deletion (decision_reject_truncate already refuses a truncate).
+CREATE TRIGGER decision_reject_delete
+BEFORE DELETE ON traust.decision
+FOR EACH ROW EXECUTE FUNCTION traust.reject_mutation();
