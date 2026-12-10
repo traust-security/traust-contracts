@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 from jsonschema import Draft202012Validator, FormatChecker, ValidationError
+from referencing import Registry, Resource
 
 ROOT = Path(__file__).parents[1]
 SCHEMA = ROOT / "views_schema/v1/findings-rollup.schema.json"
@@ -17,7 +18,14 @@ SEVERITIES = ("critical", "high", "medium", "low", "informational")
 def validator() -> Draft202012Validator:
     schema = json.loads(SCHEMA.read_text())
     Draft202012Validator.check_schema(schema)
-    return Draft202012Validator(schema, format_checker=FormatChecker())
+    # a vendor's publisher is finding-records' cvss_publisher, by reference
+    resources = [
+        (doc["$id"], Resource.from_contents(doc))
+        for doc in (json.loads(p.read_text()) for p in sorted(SCHEMA.parent.glob("*.schema.json")))
+    ]
+    return Draft202012Validator(
+        schema, registry=Registry().with_resources(resources), format_checker=FormatChecker()
+    )
 
 
 def _counts(**values: int) -> dict[str, int]:
@@ -70,6 +78,7 @@ def document() -> dict[str, Any]:
                 "severity": "critical",
                 "cvss_score": "9.8",
                 "cvss_source": "nist",
+                "cvss_publisher": None,
                 "execution_proven": True,
                 "sla_due": "2026-11-15T00:00:00+02:00",
             }
@@ -381,6 +390,7 @@ def test_the_cvss_source_is_an_authority_or_the_scanner(
     validator: Draft202012Validator, document: dict[str, Any], source: str
 ) -> None:
     document["top"][0]["cvss_source"] = source
+    document["top"][0]["cvss_publisher"] = PUBLISHER if source == "vendor" else None
     validator.validate(document)
 
 
@@ -418,3 +428,59 @@ def test_not_affected_is_counted_apart_from_false_positives(
     validator.validate(document)
     del row["not_affected"]
     assert not validator.is_valid(document)
+
+
+PUBLISHER = {"name": "Example Vendor Security", "namespace": "https://vendor.example"}
+
+
+def test_a_vendor_score_names_its_publisher(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    document["top"][0].update(cvss_source="vendor", cvss_publisher=PUBLISHER)
+    validator.validate(document)
+
+
+def test_a_vendor_score_without_its_publisher_is_refused(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    document["top"][0].update(cvss_source="vendor", cvss_publisher=None)
+    with pytest.raises(ValidationError):
+        validator.validate(document)
+
+
+@pytest.mark.parametrize("source", ["nist", "ghsa", "cna", "adp", "scanner", None])
+def test_no_other_source_names_a_publisher(
+    validator: Draft202012Validator, document: dict[str, Any], source: str | None
+) -> None:
+    document["top"][0].update(cvss_source=source, cvss_publisher=PUBLISHER)
+    if source is None:
+        document["top"][0]["cvss_score"] = None
+    with pytest.raises(ValidationError):
+        validator.validate(document)
+
+
+def test_the_publisher_is_always_present(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    del document["top"][0]["cvss_publisher"]
+    with pytest.raises(ValidationError):
+        validator.validate(document)
+
+
+@pytest.mark.parametrize(
+    "publisher",
+    [
+        {"name": "Example Vendor Security"},
+        {"name": "", "namespace": "https://vendor.example"},
+        {"name": "Example Vendor Security", "namespace": "vendor.example"},
+        {"name": "Example Vendor Security", "namespace": "https://vendor.example\n"},
+        {**PUBLISHER, "url": "https://vendor.example"},
+        "Example Vendor Security",
+    ],
+)
+def test_a_malformed_publisher_is_refused(
+    validator: Draft202012Validator, document: dict[str, Any], publisher: object
+) -> None:
+    document["top"][0].update(cvss_source="vendor", cvss_publisher=publisher)
+    with pytest.raises(ValidationError):
+        validator.validate(document)
