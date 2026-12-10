@@ -58,7 +58,7 @@ The script adds guards and no column, so nothing in a store's columns says wheth
   destructive work.
 - **Populated but not enrolled:** never stamp what the store doesn't carry.
   - traust-core's enrollment stamps only the scripts whose objects it verifies in the store
-    and runs the rest. `0012`'s objects are triggers, not a column (four on PostgreSQL, six on
+    and runs the rest. `0012`'s objects are triggers, not a column (four on PostgreSQL, eight on
     SQLite), so Core's check for `0012` must read the triggers, never a column.
   - `stamp_channel` presumes the store current and runs no SQL. Use it only on a store
     verified to carry every script's objects through the channel head: `0011`'s finding

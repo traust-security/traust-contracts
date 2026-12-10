@@ -253,6 +253,51 @@ def test_sqlite_replace_never_rewrites_a_recorded_row() -> None:
         conn.close()
 
 
+def test_sqlite_replace_on_the_hidden_rowid_is_refused() -> None:
+    """A replacement keyed only on SQLite's hidden rowid (the writer names a recorded row's
+    rowid) would delete that row without firing its delete guard; it is refused, with
+    recursive triggers off and on, and the recorded rows stand. A writer that names no rowid,
+    or an unused one, still records its row."""
+    conn = bootstrap_namespaces_sqlite(*MODULES)
+    conn.isolation_level = None
+    try:
+        migrations.run_upgrades(conn, "sqlite")
+        feed = _feed(conn, "sqlite")
+        conn.execute("INSERT INTO package (ecosystem, name) VALUES ('npm', 'other-lib')")
+        other = conn.execute("SELECT id FROM package WHERE name = 'other-lib'").fetchone()[0]
+        taken = conn.execute("SELECT rowid FROM advisory WHERE identifier = 'CVE-2099-0002'")
+        advisory_rowid = taken.fetchone()[0]
+        link_rowid = conn.execute("SELECT rowid FROM advisory_package").fetchone()[0]
+        for recursive in ("OFF", "ON"):
+            conn.execute(f"PRAGMA recursive_triggers = {recursive}")
+            before = {
+                table: conn.execute(f"SELECT rowid, * FROM {table} ORDER BY id").fetchall()
+                for table in ("advisory", "advisory_package")
+            }
+            with pytest.raises(sqlite3.IntegrityError, match="rowid"):
+                conn.execute(
+                    "INSERT OR REPLACE INTO advisory (rowid, identifier) VALUES (?, ?)",
+                    (advisory_rowid, f"CVE-2099-01{recursive}"),
+                )
+            with pytest.raises(sqlite3.IntegrityError, match="rowid"):
+                conn.execute(
+                    "REPLACE INTO advisory_package (rowid, advisory_id, package_id)"
+                    " VALUES (?, ?, ?)",
+                    (link_rowid, feed["CVE-2099-0002"], other),
+                )
+            for table, rows in before.items():
+                assert conn.execute(f"SELECT rowid, * FROM {table} ORDER BY id").fetchall() == rows
+        conn.execute("INSERT INTO advisory (rowid, identifier) VALUES (1000, 'CVE-2099-0006')")
+        conn.execute(
+            "INSERT INTO advisory_package (advisory_id, package_id) VALUES (?, ?)",
+            (feed["CVE-2099-0002"], other),
+        )
+        assert conn.execute("SELECT count(*) FROM advisory").fetchone()[0] == 4
+        assert conn.execute("SELECT count(*) FROM advisory_package").fetchone()[0] == 2
+    finally:
+        conn.close()
+
+
 def test_0012_is_additive_so_an_unattended_upgrade_applies_it() -> None:
     """Adding a guard drops nothing: the script declares no destructive work."""
     for dialect in ("sqlite", "postgres"):

@@ -29,6 +29,25 @@ BEGIN
   SELECT RAISE(IGNORE);
 END;
 
+-- A replacement keyed only on the hidden rowid (a writer naming a recorded row's rowid) would
+-- delete that row the same way; it is refused outright. A writer that names no rowid never
+-- matches: SQLite hands a BEFORE INSERT trigger -1, or at most the rowid about to be assigned,
+-- which no recorded row holds in a table that never deletes; a misfire would refuse loudly,
+-- never drop a row.
+CREATE TRIGGER IF NOT EXISTS advisory_reject_rowid_replace
+BEFORE INSERT ON advisory
+WHEN EXISTS (SELECT 1 FROM advisory WHERE rowid = NEW.rowid)
+BEGIN
+  SELECT RAISE(ABORT, 'advisory rows are append-only: a recorded rowid is never replaced');
+END;
+
+CREATE TRIGGER IF NOT EXISTS advisory_package_reject_rowid_replace
+BEFORE INSERT ON advisory_package
+WHEN EXISTS (SELECT 1 FROM advisory_package WHERE rowid = NEW.rowid)
+BEGIN
+  SELECT RAISE(ABORT, 'advisory_package rows are append-only: a recorded rowid is never replaced');
+END;
+
 CREATE TRIGGER IF NOT EXISTS advisory_reject_update
 BEFORE UPDATE ON advisory BEGIN
   SELECT RAISE(ABORT, 'advisory rows are append-only');
