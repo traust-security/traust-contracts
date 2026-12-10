@@ -13,9 +13,12 @@ from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 from referencing import Registry, Resource
 from storage_samples import sample
+from test_adapter_observations import _observation
+from test_classifier_compatibility import _definition_validator, _finding
+from test_contracts import _canonical_write_validator
 from test_schema_only_fields_round_trip import REPORT
 
-from traust_contracts.models import Report
+from traust_contracts.models import AdapterResult, Report
 from traust_contracts.v1.models.finding import DependencyProvenance
 from traust_contracts.v1.models.report import NotAffectedEntry
 from traust_contracts.v1.models.scan_result import ScanResult
@@ -169,3 +172,102 @@ def test_a_rejected_edit_leaves_a_not_affected_entry_unchanged() -> None:
     with pytest.raises(ValidationError):
         entry.dependency = DependencyProvenance.model_validate(UNDETERMINED)
     assert entry.to_dict() == {"dependency": eliminated, "rationale": "Out."}
+
+
+def _adapter(**finding: Any) -> dict:
+    observation = {**_observation(), **copy.deepcopy(finding)}
+    return {
+        "target": "example-repository",
+        "scanned_at": "2026-10-23T00:00:00Z",
+        "metadata": {"tool": "osv-scanner", "scanner_version": "2.0.0"},
+        "findings": [observation],
+    }
+
+
+def _canonical(**finding: Any) -> tuple[dict, Draft202012Validator]:
+    return _report(**finding), _canonical_write_validator("report", canonical=True)
+
+
+ALL_FAMILIES = [
+    *FAMILIES,
+    pytest.param(_adapter, "adapter-result.schema.json", id="adapter-result"),
+]
+
+
+@pytest.mark.parametrize(("build", "schema"), ALL_FAMILIES)
+def test_an_advisory_backed_finding_with_its_dependency_validates(build: Any, schema: str) -> None:
+    assert _errors(build(advisory_backed=True, dependency=UNDETERMINED), schema) == []
+
+
+@pytest.mark.parametrize(("build", "schema"), ALL_FAMILIES)
+def test_an_advisory_backed_finding_without_its_dependency_is_refused(
+    build: Any, schema: str
+) -> None:
+    # traust-core's report checks refuse it at intake; the schema refuses it first
+    errors = _errors(build(advisory_backed=True), schema)
+    assert any("'dependency' is a required property" in e for e in errors), errors
+
+
+@pytest.mark.parametrize(("build", "schema"), ALL_FAMILIES)
+@pytest.mark.parametrize("marker", [False, "absent"])
+def test_a_finding_not_marked_advisory_backed_needs_no_dependency(
+    build: Any, schema: str, marker: bool | str
+) -> None:
+    document = build() if marker == "absent" else build(advisory_backed=marker)
+    assert _errors(document, schema) == []
+    assert _errors(build(advisory_backed=False, dependency=UNDETERMINED), schema) == []
+
+
+def test_the_canonical_write_refuses_an_advisory_backed_finding_without_its_dependency() -> None:
+    document, validator = _canonical(advisory_backed=True)
+    assert not validator.is_valid(document)
+    document, validator = _canonical(advisory_backed=True, dependency=UNDETERMINED)
+    assert validator.is_valid(document), [e.message for e in validator.iter_errors(document)]
+
+
+def test_a_validation_novel_finding_refuses_an_advisory_backed_one_without_its_dependency() -> None:
+    validator = _definition_validator("validation", "/$defs/novel_finding")
+    finding = {**_finding(), "advisory_backed": True}
+    assert not validator.is_valid(finding)
+    assert validator.is_valid({**finding, "dependency": UNDETERMINED})
+
+
+@pytest.mark.parametrize(
+    ("model", "build"),
+    [
+        pytest.param(Report, _report, id="report"),
+        pytest.param(ScanResult, _scan, id="vuln-findings"),
+        pytest.param(AdapterResult, _adapter, id="adapter-result"),
+    ],
+)
+def test_the_models_refuse_an_advisory_backed_finding_without_its_dependency(
+    model: Any, build: Any
+) -> None:
+    with pytest.raises(ValidationError, match="advisory-backed"):
+        model.from_dict(build(advisory_backed=True))
+    with pytest.raises(ValidationError, match="advisory-backed"):
+        model.from_dict(build(advisory_backed=True, dependency=None))
+    out = model.from_dict(build(advisory_backed=True, dependency=UNDETERMINED)).to_dict()
+    assert out["findings"][0]["dependency"] == UNDETERMINED
+    for document in (build(), build(advisory_backed=False), build(advisory_backed=None)):
+        assert "dependency" not in model.from_dict(document).to_dict()["findings"][0]
+
+
+@pytest.mark.parametrize(
+    ("model", "build"),
+    [
+        pytest.param(Report, _report, id="report"),
+        pytest.param(ScanResult, _scan, id="vuln-findings"),
+    ],
+)
+def test_a_rejected_edit_leaves_an_advisory_backed_finding_unchanged(
+    model: Any, build: Any
+) -> None:
+    backed = model.from_dict(build(advisory_backed=True, dependency=UNDETERMINED)).findings[0]
+    with pytest.raises(ValidationError, match="advisory-backed"):
+        backed.dependency = None
+    assert backed.dependency is not None
+    code = model.from_dict(build()).findings[0]
+    with pytest.raises(ValidationError, match="advisory-backed"):
+        code.advisory_backed = True
+    assert code.advisory_backed is None

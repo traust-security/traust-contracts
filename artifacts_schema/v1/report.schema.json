@@ -768,8 +768,17 @@
         }
       }
     },
+    "advisory_backed_carries_dependency": {
+      "description": "An advisory-backed finding (`advisory_backed: true`) carries its `dependency` block: the advisory, the package and any impact row's evidence. traust-core's report checks refuse one without it at intake; a finding without the marker, or with `advisory_backed: false`, is not bound. Each finding shape that declares the marker applies this rule.",
+      "if": {
+        "properties": { "advisory_backed": { "const": true } },
+        "required": ["advisory_backed"]
+      },
+      "then": { "required": ["dependency"] }
+    },
     "finding": {
       "type": "object",
+      "allOf": [{ "$ref": "#/$defs/advisory_backed_carries_dependency" }],
       "required": [
         "id",
         "title",

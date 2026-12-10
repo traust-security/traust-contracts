@@ -288,6 +288,7 @@
     },
     "finding": {
       "type": "object",
+      "allOf": [{ "$ref": "report.schema.json#/$defs/advisory_backed_carries_dependency" }],
       "required": [
         "id",
         "file",

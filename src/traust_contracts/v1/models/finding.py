@@ -124,7 +124,17 @@ class DependencyProvenance(CrossFieldModel):
         return self
 
 
-class Finding(ContractModel):
+def require_advisory_dependency(advisory_backed: bool | None, dependency: object) -> None:
+    """An advisory-backed finding carries its dependency block (schema
+    report.schema.json#/$defs/advisory_backed_carries_dependency); traust-core's report checks
+    refuse one without it at intake."""
+    if advisory_backed is True and dependency is None:
+        raise ValueError(
+            "an advisory-backed finding (advisory_backed: true) carries finding.dependency"
+        )
+
+
+class Finding(CrossFieldModel):
     """A security finding from an audit report."""
 
     explicit_null_fields = frozenset(
@@ -182,3 +192,8 @@ class Finding(ContractModel):
     passes: list[int] = Field(default_factory=list)
     advisory_backed: bool | None = Field(default=None, strict=True)
     dependency: DependencyProvenance | None = None
+
+    @model_validator(mode="after")
+    def _advisory_backed_carries_dependency(self) -> Finding:
+        require_advisory_dependency(self.advisory_backed, self.dependency)
+        return self
