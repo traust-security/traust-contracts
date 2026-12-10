@@ -219,6 +219,7 @@
         "severity",
         "cvss_score",
         "cvss_source",
+        "cvss_publisher",
         "accepted_at",
         "accepted_by",
         "rationale"
@@ -230,6 +231,12 @@
           "then": {"properties": {"cvss_source": {"type": "null"}}},
           "else": {"properties": {"cvss_source": {"type": "string"}}},
           "$comment": "A score always names who stated it, and an unscored finding names no one."
+        },
+        {
+          "if": {"properties": {"cvss_source": {"const": "vendor"}}, "required": ["cvss_source"]},
+          "then": {"properties": {"cvss_publisher": {"type": "object"}}},
+          "else": {"properties": {"cvss_publisher": {"type": "null"}}},
+          "$comment": "A vendor's score names its publisher, and no other source's does."
         }
       ],
       "properties": {
@@ -246,6 +253,7 @@
         },
         "cvss_score": {"$ref": "#/$defs/cvss_score"},
         "cvss_source": {"type": ["string", "null"], "enum": ["nist", "ghsa", "cna", "adp", "vendor", "scanner", null], "description": "Who stated `cvss_score`: the selected authority (traust-core's precedence), or the scanner that reported it; null when unscored."},
+        "cvss_publisher": {"oneOf": [{"$ref": "https://example.com/traust-contracts/views_schema/v1/finding-records.schema.json#/$defs/cvss_publisher"}, {"type": "null"}], "description": "The vendor that stated `cvss_score`, as CSAF's `document.publisher` names it (the finding view's `cvss.selected.publisher`): never null when `cvss_source` is `vendor`, always null otherwise."},
         "accepted_at": {
           "type": ["string", "null"],
           "format": "date-time",
