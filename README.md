@@ -289,6 +289,26 @@ import.
   fork-aware intake (traust-core#592, with `0011` applied): a Core that only re-pins this
   schema would accept the marker but file a fork and an import of one package as one finding.
 
+## Append-only advisories
+
+`advisory` and `advisory_package` are append-only (upgrade `0012_advisory_append_only`): the
+standard reject-mutation guards refuse an update, a delete and (PostgreSQL) a truncate, as on
+`occurrence`, `artifact` and `sbom`. traust-core only inserts their rows (`get_or_add`, an
+`INSERT ... ON CONFLICT DO NOTHING`), so no write it makes changes. A reader can then trust a
+row as recorded at its `created_at`: an alias's canonical advisory and an advisory's package
+links never move after a report was admitted, which traust-core's computed report-row identity
+reads (D31). A correction or merge of these rows (a feed fix, a case-fold of package names)
+lifts the guard inside its own upgrade transaction and restores it there.
+
+On SQLite an insert that conflicts with a recorded row, on its id or natural key, records
+nothing whatever its conflict clause (a `RAISE(IGNORE)` guard): `REPLACE` would otherwise delete
+the recorded row without firing its delete guard. A `REPLACE` keyed only on SQLite's hidden
+`rowid` (the writer naming a recorded row's rowid) is refused, and no row is ever placed at a
+nonpositive rowid, which a trigger can't compare (SQLite hands it -1 when the writer names
+none); the upgrade refuses a SQLite store that already holds one. Enrolling a store
+from before the channel follows [db/v1/migrations](db/v1/migrations/README.md), so the guards
+are created, never presumed.
+
 ## A rebaseline move on its decision
 
 When a person accepts a `rebaseline_mapping` review, traust-core's settlement writes a

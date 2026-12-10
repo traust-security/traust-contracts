@@ -48,6 +48,27 @@ depends on what the store holds:
 
 Either way, never repair or re-stamp such a store by hand.
 
+## Rolling out append-only advisories (`0012_advisory_append_only.sql`)
+
+The script adds guards and no column, so nothing in a store's columns says whether it ran.
+
+- **Fresh database:** bootstrap the namespaces, then run the whole channel: every shipped
+  script, `0001` through `0012`, is pending and applies in order.
+- **Already stamped at `0011`:** `0012` is the only pending script, and it declares no
+  destructive work.
+- **A SQLite row at a nonpositive rowid:** `0012` refuses to apply (SQLite reports an
+  integer overflow from the script's check) and stamps nothing. Move each such row to an unused
+  positive rowid (`UPDATE advisory SET rowid = ... WHERE rowid <= 0`, likewise
+  `advisory_package`): its declared id, and every reference to it, are unchanged. Then upgrade.
+- **Populated but not enrolled:** never stamp what the store doesn't carry.
+  - traust-core's enrollment stamps only the scripts whose objects it verifies in the store
+    and runs the rest. `0012`'s objects are triggers, not a column (four on PostgreSQL, ten on
+    SQLite), so Core's check for `0012` must read the triggers, never a column.
+  - `stamp_channel` presumes the store current and runs no SQL. Use it only on a store
+    verified to carry every script's objects through the channel head: `0011`'s finding
+    columns (`package_id`, `distribution`, `fork`) and `idx_finding_package`, and `0012`'s
+    triggers. A store with an older or unknown shape is enrolled through Core, never stamped.
+
 ## Rolling back
 
 There is no database rollback, by design. A deployment rolls back by
