@@ -298,6 +298,67 @@ def test_sqlite_replace_on_the_hidden_rowid_is_refused() -> None:
         conn.close()
 
 
+@pytest.mark.parametrize("table", ["advisory", "advisory_package"])
+def test_sqlite_ordinary_inserts_pass_beside_a_row_at_rowid_minus_one(table: str) -> None:
+    """SQLite hands a BEFORE INSERT trigger rowid -1 when the writer names none. A recorded row
+    that a writer once placed at rowid -1 must not make every ordinary insert, or core's
+    get_or_add, look like a replacement of it."""
+    conn = bootstrap_namespaces_sqlite(*MODULES)
+    conn.isolation_level = None
+    try:
+        migrations.run_upgrades(conn, "sqlite")
+        feed = _feed(conn, "sqlite")
+        conn.execute("INSERT INTO package (ecosystem, name) VALUES ('npm', 'other-lib')")
+        other = conn.execute("SELECT id FROM package WHERE name = 'other-lib'").fetchone()[0]
+        if table == "advisory":
+            conn.execute("INSERT INTO advisory (rowid, identifier) VALUES (-1, 'CVE-2099-0007')")
+            conn.execute("INSERT INTO advisory (identifier) VALUES ('CVE-2099-0008')")  # plain
+            conn.execute(  # get_or_add of a new advisory
+                "INSERT INTO advisory (identifier) VALUES ('CVE-2099-0009')"
+                " ON CONFLICT (identifier) DO NOTHING"
+            )
+            assert conn.execute("SELECT count(*) FROM advisory").fetchone()[0] == 6
+        else:
+            conn.execute(
+                "INSERT INTO advisory_package (rowid, advisory_id, package_id) VALUES (-1, ?, ?)",
+                (feed["CVE-2099-0002"], feed["package"]),
+            )
+            conn.execute(
+                "INSERT INTO advisory_package (advisory_id, package_id) VALUES (?, ?)"
+                " ON CONFLICT (advisory_id, package_id) DO NOTHING",
+                (feed["CVE-2099-0002"], other),
+            )
+            assert conn.execute("SELECT count(*) FROM advisory_package").fetchone()[0] == 3
+    finally:
+        conn.close()
+
+
+def test_sqlite_conflicting_inserts_record_nothing_and_new_ones_record() -> None:
+    """Against a recorded row: ON CONFLICT DO NOTHING, INSERT OR REPLACE and REPLACE INTO all
+    record nothing and raise nothing (a trigger can't tell one conflict clause from another,
+    so a replacement is skipped like a retry, never applied); a plain insert of a new row is
+    recorded."""
+    conn = bootstrap_namespaces_sqlite(*MODULES)
+    conn.isolation_level = None
+    try:
+        migrations.run_upgrades(conn, "sqlite")
+        feed = _feed(conn, "sqlite")
+        before = conn.execute("SELECT rowid, * FROM advisory ORDER BY id").fetchall()
+        alias = ("CVE-2099-0001", feed["CVE-2099-0002"])  # would re-point the alias
+        for statement in (
+            "INSERT INTO advisory (identifier, alias_of_id) VALUES (?, ?)"
+            " ON CONFLICT (identifier) DO NOTHING",
+            "INSERT OR REPLACE INTO advisory (identifier, alias_of_id) VALUES (?, ?)",
+            "REPLACE INTO advisory (identifier, alias_of_id) VALUES (?, ?)",
+        ):
+            conn.execute(statement, alias)
+            assert conn.execute("SELECT rowid, * FROM advisory ORDER BY id").fetchall() == before
+        conn.execute("INSERT INTO advisory (identifier) VALUES ('CVE-2099-0010')")
+        assert conn.execute("SELECT count(*) FROM advisory").fetchone()[0] == 4
+    finally:
+        conn.close()
+
+
 def test_0012_is_additive_so_an_unattended_upgrade_applies_it() -> None:
     """Adding a guard drops nothing: the script declares no destructive work."""
     for dialect in ("sqlite", "postgres"):

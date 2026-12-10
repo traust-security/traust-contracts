@@ -29,21 +29,21 @@ BEGIN
   SELECT RAISE(IGNORE);
 END;
 
--- A replacement keyed only on the hidden rowid (a writer naming a recorded row's rowid) would
--- delete that row the same way; it is refused outright. A writer that names no rowid never
--- matches: SQLite hands a BEFORE INSERT trigger -1, or at most the rowid about to be assigned,
--- which no recorded row holds in a table that never deletes; a misfire would refuse loudly,
--- never drop a row.
+-- A replacement keyed only on the hidden rowid (a writer naming a recorded row's positive rowid)
+-- would delete that row the same way; it is refused. SQLite hands a BEFORE INSERT trigger
+-- rowid -1 when the writer names none, so only a positive rowid is compared: an ordinary insert,
+-- and core's get_or_add, never match, even beside a row a writer once placed at rowid -1. A
+-- writer naming rowid -1 itself is indistinguishable from one naming none.
 CREATE TRIGGER IF NOT EXISTS advisory_reject_rowid_replace
 BEFORE INSERT ON advisory
-WHEN EXISTS (SELECT 1 FROM advisory WHERE rowid = NEW.rowid)
+WHEN NEW.rowid > 0 AND EXISTS (SELECT 1 FROM advisory WHERE rowid = NEW.rowid)
 BEGIN
   SELECT RAISE(ABORT, 'advisory rows are append-only: a recorded rowid is never replaced');
 END;
 
 CREATE TRIGGER IF NOT EXISTS advisory_package_reject_rowid_replace
 BEFORE INSERT ON advisory_package
-WHEN EXISTS (SELECT 1 FROM advisory_package WHERE rowid = NEW.rowid)
+WHEN NEW.rowid > 0 AND EXISTS (SELECT 1 FROM advisory_package WHERE rowid = NEW.rowid)
 BEGIN
   SELECT RAISE(ABORT, 'advisory_package rows are append-only: a recorded rowid is never replaced');
 END;
