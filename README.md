@@ -930,8 +930,9 @@ When a Base returns, traust-core re-applies it and checks its direction again.
 A report or vuln-findings finding that files a scanner-matched advisory (a CVE, GHSA or
 other OSV id matched to a dependency, package or image) sets `advisory_backed: true` and
 carries the `finding.dependency` block; a finding the audit found in the code itself omits
-the marker. traust-core's report checks use the marker, never the finding's prose, to require
-the block on new reports.
+the marker. The marker, never the finding's prose, decides: the report, vuln-findings and
+adapter-result schemas (and the Python models) refuse an advisory-backed finding without the
+block, as traust-core's report checks do at intake.
 
 A filed match whose impact row says `version_not_in_range` or `not_imported` would be a
 `not_affected` entry, unless the evidence doesn't settle it: the sources' affected ranges

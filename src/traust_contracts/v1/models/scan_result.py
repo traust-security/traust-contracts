@@ -4,11 +4,15 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from traust_contracts.v1.enums import Severity
-from traust_contracts.v1.models._base import ContractModel
-from traust_contracts.v1.models.finding import CVSS, DependencyProvenance
+from traust_contracts.v1.models._base import ContractModel, CrossFieldModel
+from traust_contracts.v1.models.finding import (
+    CVSS,
+    DependencyProvenance,
+    require_advisory_dependency,
+)
 from traust_contracts.v1.models.report import NotAffectedEntry
 
 
@@ -22,7 +26,7 @@ class ScanMetadata(ContractModel):
     additional: dict[str, Any] | None = None
 
 
-class ScanFinding(ContractModel):
+class ScanFinding(CrossFieldModel):
     """A vuln-scan finding (unverified candidate)."""
 
     explicit_null_fields = frozenset({"advisory_backed"})
@@ -43,6 +47,11 @@ class ScanFinding(ContractModel):
     cvss: CVSS | None = None
     advisory_backed: bool | None = Field(default=None, strict=True)
     dependency: DependencyProvenance | None = None
+
+    @model_validator(mode="after")
+    def _advisory_backed_carries_dependency(self) -> ScanFinding:
+        require_advisory_dependency(self.advisory_backed, self.dependency)
+        return self
 
 
 class KnownFinding(ContractModel):
