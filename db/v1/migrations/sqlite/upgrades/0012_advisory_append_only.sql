@@ -8,6 +8,12 @@
 -- update admitted they never fire. A future correction or merge of these rows (a feed fix, a
 -- case-fold of package names) lifts the guard inside its own upgrade transaction and
 -- restores it there, as the channel allows. Additive only: no row changes.
+-- The store holds no row at a nonpositive rowid, or this script stops here (abs() of the
+-- smallest integer is SQLite's integer overflow error) and the runner applies nothing.
+SELECT CASE WHEN EXISTS (SELECT 1 FROM advisory WHERE rowid <= 0)
+    OR EXISTS (SELECT 1 FROM advisory_package WHERE rowid <= 0)
+    THEN abs(-9223372036854775808) END;
+
 -- SQLite's REPLACE conflict policy deletes a conflicting row without firing its delete guard
 -- (unless recursive triggers are on), so an insert that conflicts with a recorded row, on its
 -- id or its natural key, records nothing whatever its conflict clause: the same outcome as
@@ -29,11 +35,13 @@ BEGIN
   SELECT RAISE(IGNORE);
 END;
 
--- A replacement keyed only on the hidden rowid (a writer naming a recorded row's positive rowid)
--- would delete that row the same way; it is refused. SQLite hands a BEFORE INSERT trigger
--- rowid -1 when the writer names none, so only a positive rowid is compared: an ordinary insert,
--- and core's get_or_add, never match, even beside a row a writer once placed at rowid -1. A
--- writer naming rowid -1 itself is indistinguishable from one naming none.
+-- A replacement keyed only on the hidden rowid (a writer naming a recorded row's rowid) would
+-- delete that row the same way. SQLite hands a BEFORE INSERT trigger rowid -1 when the writer
+-- names none, so a guard can compare only a positive rowid; instead, no row is ever recorded at
+-- a nonpositive one. The upgrade refuses a store that already holds one (move it to a positive
+-- rowid first: its declared id, and every reference to it, are unchanged), an AFTER INSERT guard
+-- refuses any new row placed at one, and the BEFORE INSERT guard refuses a replacement naming a
+-- recorded positive rowid. Ordinary inserts, and core's get_or_add, never match.
 CREATE TRIGGER IF NOT EXISTS advisory_reject_rowid_replace
 BEFORE INSERT ON advisory
 WHEN NEW.rowid > 0 AND EXISTS (SELECT 1 FROM advisory WHERE rowid = NEW.rowid)
@@ -46,6 +54,22 @@ BEFORE INSERT ON advisory_package
 WHEN NEW.rowid > 0 AND EXISTS (SELECT 1 FROM advisory_package WHERE rowid = NEW.rowid)
 BEGIN
   SELECT RAISE(ABORT, 'advisory_package rows are append-only: a recorded rowid is never replaced');
+END;
+
+CREATE TRIGGER IF NOT EXISTS advisory_reject_nonpositive_rowid
+AFTER INSERT ON advisory
+WHEN NEW.rowid <= 0
+BEGIN
+  SELECT RAISE(ABORT, 'advisory rows are append-only: no row is placed at a nonpositive rowid');
+END;
+
+CREATE TRIGGER IF NOT EXISTS advisory_package_reject_nonpositive_rowid
+AFTER INSERT ON advisory_package
+WHEN NEW.rowid <= 0
+BEGIN
+  SELECT RAISE(
+    ABORT, 'advisory_package rows are append-only: no row is placed at a nonpositive rowid'
+  );
 END;
 
 CREATE TRIGGER IF NOT EXISTS advisory_reject_update

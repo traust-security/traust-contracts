@@ -298,37 +298,92 @@ def test_sqlite_replace_on_the_hidden_rowid_is_refused() -> None:
         conn.close()
 
 
-@pytest.mark.parametrize("table", ["advisory", "advisory_package"])
-def test_sqlite_ordinary_inserts_pass_beside_a_row_at_rowid_minus_one(table: str) -> None:
-    """SQLite hands a BEFORE INSERT trigger rowid -1 when the writer names none. A recorded row
-    that a writer once placed at rowid -1 must not make every ordinary insert, or core's
-    get_or_add, look like a replacement of it."""
+NONPOSITIVE = (-1, 0, -5)
+
+
+def _link_values(conn: Any, feed: dict[str, Any]) -> tuple[Any, Any]:
+    conn.execute("INSERT INTO package (ecosystem, name) VALUES ('npm', 'other-lib')")
+    other = conn.execute("SELECT id FROM package WHERE name = 'other-lib'").fetchone()[0]
+    return feed["CVE-2099-0002"], other
+
+
+@pytest.mark.parametrize("rowid", NONPOSITIVE)
+def test_sqlite_no_row_is_ever_placed_at_a_nonpositive_rowid(rowid: int) -> None:
+    """SQLite hands a BEFORE INSERT trigger rowid -1 when the writer names none, so a guard
+    can't compare a nonpositive rowid. None is ever recorded instead: an insert or replacement
+    that names one is refused, so every recorded row has a positive rowid, which the replace
+    guard compares. Ordinary inserts and get_or_add keep working."""
     conn = bootstrap_namespaces_sqlite(*MODULES)
     conn.isolation_level = None
     try:
         migrations.run_upgrades(conn, "sqlite")
         feed = _feed(conn, "sqlite")
-        conn.execute("INSERT INTO package (ecosystem, name) VALUES ('npm', 'other-lib')")
-        other = conn.execute("SELECT id FROM package WHERE name = 'other-lib'").fetchone()[0]
-        if table == "advisory":
-            conn.execute("INSERT INTO advisory (rowid, identifier) VALUES (-1, 'CVE-2099-0007')")
-            conn.execute("INSERT INTO advisory (identifier) VALUES ('CVE-2099-0008')")  # plain
-            conn.execute(  # get_or_add of a new advisory
-                "INSERT INTO advisory (identifier) VALUES ('CVE-2099-0009')"
-                " ON CONFLICT (identifier) DO NOTHING"
-            )
-            assert conn.execute("SELECT count(*) FROM advisory").fetchone()[0] == 6
-        else:
-            conn.execute(
-                "INSERT INTO advisory_package (rowid, advisory_id, package_id) VALUES (-1, ?, ?)",
-                (feed["CVE-2099-0002"], feed["package"]),
-            )
-            conn.execute(
-                "INSERT INTO advisory_package (advisory_id, package_id) VALUES (?, ?)"
-                " ON CONFLICT (advisory_id, package_id) DO NOTHING",
-                (feed["CVE-2099-0002"], other),
-            )
-            assert conn.execute("SELECT count(*) FROM advisory_package").fetchone()[0] == 3
+        advisory, package = _link_values(conn, feed)
+        before = {
+            table: conn.execute(f"SELECT rowid, * FROM {table} ORDER BY id").fetchall()
+            for table in ("advisory", "advisory_package")
+        }
+        for verb in ("INSERT", "INSERT OR REPLACE", "REPLACE"):
+            with pytest.raises(sqlite3.IntegrityError, match="rowid"):
+                conn.execute(
+                    f"{verb} INTO advisory (rowid, identifier) VALUES (?, 'CVE-2099-0011')",
+                    (rowid,),
+                )
+            with pytest.raises(sqlite3.IntegrityError, match="rowid"):
+                conn.execute(
+                    f"{verb} INTO advisory_package (rowid, advisory_id, package_id)"
+                    " VALUES (?, ?, ?)",
+                    (rowid, advisory, package),
+                )
+        for table, rows in before.items():
+            assert conn.execute(f"SELECT rowid, * FROM {table} ORDER BY id").fetchall() == rows
+        conn.execute(
+            "INSERT INTO advisory (identifier) VALUES ('CVE-2099-0012')"
+            " ON CONFLICT (identifier) DO NOTHING"
+        )
+        conn.execute(
+            "INSERT INTO advisory_package (advisory_id, package_id) VALUES (?, ?)",
+            (advisory, package),
+        )
+        assert conn.execute("SELECT min(rowid) FROM advisory").fetchone()[0] > 0
+        assert conn.execute("SELECT count(*) FROM advisory_package").fetchone()[0] == 2
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("table", ["advisory", "advisory_package"])
+@pytest.mark.parametrize("rowid", NONPOSITIVE)
+def test_sqlite_0012_refuses_a_store_holding_a_nonpositive_rowid(
+    table: str, rowid: int, tmp_path: Path
+) -> None:
+    """A store whose table already holds a row at a nonpositive rowid would leave that row
+    outside the replace guard, so 0012 refuses to apply there, stamps nothing and changes no
+    row; once the row is moved to a positive rowid (its declared id and every reference to it
+    unchanged), 0012 applies."""
+    conn = bootstrap_namespaces_sqlite(*MODULES)
+    conn.isolation_level = None
+    try:
+        shipped = {path.stem: path for path in migrations.upgrade_files("sqlite")}
+        upgrades = tmp_path / "sqlite" / "upgrades"
+        upgrades.mkdir(parents=True)
+        for name, path in shipped.items():
+            if name < SCRIPT:
+                (upgrades / path.name).write_bytes(path.read_bytes())
+        migrations.run_upgrades(conn, "sqlite", root=tmp_path)
+        _feed(conn, "sqlite")
+        target = conn.execute(f"SELECT max(rowid) FROM {table}").fetchone()[0]
+        conn.execute(f"UPDATE {table} SET rowid = ? WHERE rowid = ?", (rowid, target))
+        before = conn.execute(f"SELECT rowid, * FROM {table} ORDER BY id").fetchall()
+        (upgrades / shipped[SCRIPT].name).write_bytes(shipped[SCRIPT].read_bytes())
+
+        with pytest.raises(migrations.MigrationError, match=SCRIPT):
+            migrations.run_upgrades(conn, "sqlite", root=tmp_path)
+        stamped = {row[0] for row in conn.execute("SELECT name FROM db_upgrade")}
+        assert SCRIPT not in stamped
+        assert conn.execute(f"SELECT rowid, * FROM {table} ORDER BY id").fetchall() == before
+
+        conn.execute(f"UPDATE {table} SET rowid = ? WHERE rowid = ?", (target + 100, rowid))
+        assert [u.name for u in migrations.run_upgrades(conn, "sqlite", root=tmp_path)] == [SCRIPT]
     finally:
         conn.close()
 

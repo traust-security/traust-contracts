@@ -303,7 +303,9 @@ lifts the guard inside its own upgrade transaction and restores it there.
 On SQLite an insert that conflicts with a recorded row, on its id or natural key, records
 nothing whatever its conflict clause (a `RAISE(IGNORE)` guard): `REPLACE` would otherwise delete
 the recorded row without firing its delete guard. A `REPLACE` keyed only on SQLite's hidden
-`rowid` (the writer naming a recorded row's rowid) is refused outright. Enrolling a store
+`rowid` (the writer naming a recorded row's rowid) is refused, and no row is ever placed at a
+nonpositive rowid, which a trigger can't compare (SQLite hands it -1 when the writer names
+none); the upgrade refuses a SQLite store that already holds one. Enrolling a store
 from before the channel follows [db/v1/migrations](db/v1/migrations/README.md), so the guards
 are created, never presumed.
 
