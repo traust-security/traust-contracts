@@ -663,6 +663,19 @@
       },
       "description": "Optional: enable supplemental rule packs with your own allowlist (path relative to the directory holding traust.yaml). Tool pins, safe-exec profiles and the feeds registry ship with traust and are not adopter-configurable."
     },
+    "ownership": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Where repository ownership and team membership are mirrored from. The provider reads the deployment's own org systems - a directory, an org-data checkout, a product registry - which traust does not model and ships no reader for; it is installed alongside traust and found by name. Absent means no sync: ownership stays whatever was recorded by hand, and nothing is revoked. Present means a provider is named: the section carries nothing optional, so an empty one is refused rather than read as the absent case.",
+      "required": ["provider"],
+      "properties": {
+        "provider": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The installed ownership provider to sync from, named by its `traust.ownership` entry point. An unknown name refuses startup rather than silently syncing nothing, which would read as an estate nobody owns. The provider must name people the way `identity.identity_claim` does - the roster it writes is joined to the actor columns by that string, and a mismatch routes findings to nobody."
+        }
+      }
+    },
     "impact": {
       "type": "object",
       "additionalProperties": false,

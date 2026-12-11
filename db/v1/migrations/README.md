@@ -69,6 +69,24 @@ The script adds guards and no column, so nothing in a store's columns says wheth
     columns (`package_id`, `distribution`, `fork`) and `idx_finding_package`, and `0012`'s
     triggers. A store with an older or unknown shape is enrolled through Core, never stamped.
 
+## Rolling out team membership (`0014_team_member.sql`)
+
+- **Fresh database:** bootstrap the namespaces, then run the whole channel. The
+  baseline does not contain `team_member`; the channel is what creates it.
+- **Already stamped at `0013`:** run
+  `traust-server --config traust.yaml db upgrade` and confirm only
+  `0014_team_member` is pending; rerun with `--apply`. The script adds one
+  table and touches no existing row.
+- **Populated but not enrolled:** enroll with the **`0013` Core/contracts
+  pair** first, then upgrade with the `0014` pair. Stamping presumes a schema
+  rather than building one, so a store enrolled with the `0014` pair is marked
+  through `0014` without ever getting the table, and every later upgrade skips
+  the script. The failure surfaces later, as a membership write against a
+  table that is not there.
+
+Nothing backfills the table. It stays empty until a sync runs, and an empty
+`team_member` means "no roster recorded yet", not "these teams have nobody".
+
 ## Rolling back
 
 There is no database rollback, by design. A deployment rolls back by
