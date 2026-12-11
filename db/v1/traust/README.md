@@ -116,26 +116,48 @@ The channel's rules:
 
 ## Catalog identity
 
-`catalog` (upgrade `0013_catalog_identity`) holds one row: this database's identity, a UUID
-the database generates. traust-core writes it exactly once, when it creates a store or first
-enrolls one, and nothing changes it after (reject-mutation guards; a second insert records
-nothing). It identifies the incarnation, not the data: state kept outside the database is bound
-to it, so that state can tell its own catalog from a copy. The first binding is traust-core's
-object store, whose orphan pass deletes bytes only while the store is bound to the catalog that
-names them.
+`catalog` (upgrade `0013_catalog_identity`) holds one row: this database's identity, a UUID.
+
+- **Written once.** traust-core writes the row the first time it opens or upgrades a store whose
+  catalog is empty: a fresh store, a store upgraded through `0013`, or a logical restore that
+  left the row out. Every later open finds the row and keeps it. Concurrent first writers
+  record one row (PostgreSQL's `ON CONFLICT DO NOTHING`; SQLite records nothing after the
+  first), and each reads back the one that won.
+- **Database-minted.** On PostgreSQL the database generates the id whatever a writer supplies.
+  On SQLite the id must be a lowercase UUID, but SQLite can't tell a generated value from a
+  supplied one, so a writer that supplies an id is trusted, as with every table. traust-core
+  never supplies one.
+- **Never changed.** Reject-mutation guards refuse any update, delete or (PostgreSQL)
+  truncate, and a further insert records nothing.
+
+The identity names the incarnation, not the data. State kept outside the database is bound to
+it, so that state can tell its own catalog from a copy. The first binding is traust-core's
+object store, whose orphan pass deletes bytes only while the store is bound to the catalog
+that names them.
 
 **A restore or clone never copies the identity forward.**
 
-- A logical restore or clone (`pg_dump` / `pg_restore`, a SQLite `.dump`) excludes the row:
-  `pg_dump --exclude-table-data=traust.catalog`, or drop the `INSERT INTO catalog` line from a
-  SQLite dump. The copy opens with no identity, and its traust-core writes a new one, so
-  whatever was bound to the original stays bound to the original. Binding the copy is a
-  deliberate act, never an inherited one.
-- A byte-level copy (a volume snapshot, a copied SQLite file, point-in-time recovery, a
-  `CREATE DATABASE ... TEMPLATE` clone) cannot leave a row out, so it carries the identity: it
-  is the same incarnation. Use one only to replace the original, never beside it, and never
-  point it at the original's object store while the original still writes there.
-- Never edit, delete or re-insert the row by hand. The guards lift only inside an upgrade
+- **Logical restore or clone** (`pg_dump` / `pg_restore`, a SQLite `.dump`):
+  - Leave the row out: `pg_dump --exclude-table-data=traust.catalog`, or drop the catalog's
+    `INSERT` from a SQLite dump whatever its quoting (`INSERT INTO catalog`,
+    `INSERT INTO "catalog"`).
+  - Restore into a database traust-core has never opened, never data-only into an enrolled
+    one, which would keep that database's identity.
+  - Before traust-core opens the copy, check the table is empty (`SELECT count(*) FROM
+    catalog` is 0). traust-core then writes a new identity, so whatever was bound to the
+    original stays bound to the original. Binding the copy is a deliberate act.
+- **Byte-level copy** (a volume snapshot, a copied SQLite file, point-in-time recovery, a
+  `CREATE DATABASE ... TEMPLATE` clone): it can't leave the row out, so it carries the
+  identity and is the same incarnation.
+  - Use one only to replace the original, never beside it.
+  - If it recovers an earlier point, it is an older state of that incarnation. Anything bound
+    to the identity may hold state newer than the recovered rows: for example, store bytes
+    written after the recovery point that the recovered rows don't name. Stopping the original
+    avoids concurrent use but restores none of those rows.
+  - Keep every destructive use of the binding off (traust-core's orphan pass `--apply`) until
+    that state is reconciled: restore the bound store to the same point, or unbind it and
+    re-bind it deliberately once it is reconciled.
+- **Never edit, delete or re-insert the row by hand.** The guards lift only inside an upgrade
   script that restores them.
 
 ## Views

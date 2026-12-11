@@ -5,6 +5,7 @@ copy."""
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import uuid
 from collections.abc import Iterator
@@ -171,3 +172,56 @@ def test_sqlite_replace_never_rewrites_the_identity() -> None:
             assert _rows(conn, "sqlite") == [first]
     finally:
         conn.close()
+
+
+def test_a_writer_never_chooses_the_identity_on_postgres(store: tuple[Any, str]) -> None:
+    """A supplied id would pin another database's identity: PostgreSQL mints it regardless."""
+    conn, dialect = store
+    if dialect != "postgres":
+        pytest.skip("SQLite can't tell a supplied id from a generated one (documented)")
+    migrations.run_upgrades(conn, dialect)
+    borrowed = uuid.uuid4()
+    conn.execute("INSERT INTO traust.catalog (id, singleton) VALUES (%s, TRUE)", (borrowed,))
+    ((recorded,),) = conn.execute("SELECT id FROM traust.catalog").fetchall()
+    assert recorded != borrowed
+
+
+def test_sqlite_admits_only_a_lowercase_uuid() -> None:
+    conn = bootstrap_namespaces_sqlite(*MODULES)
+    conn.isolation_level = None
+    try:
+        migrations.run_upgrades(conn, "sqlite")
+        for bad in ("not-a-uuid", str(uuid.uuid4()).upper(), ""):
+            with pytest.raises(sqlite3.IntegrityError):
+                conn.execute("INSERT INTO catalog (id) VALUES (?)", (bad,))
+        assert _rows(conn, "sqlite") == []
+    finally:
+        conn.close()
+
+
+def test_a_logical_copy_that_leaves_the_row_out_has_no_identity_until_enrolled() -> None:
+    """Python's SQLite dump quotes the table (`INSERT INTO "catalog"`): leaving the row out
+    whatever the quoting, the copy keeps the table and its guards and opens with no identity,
+    and its first write is a new one."""
+    source = bootstrap_namespaces_sqlite(*MODULES)
+    source.isolation_level = None
+    target = sqlite3.connect(":memory:")
+    target.create_function("uuid", 0, lambda: str(uuid.uuid4()))
+    try:
+        migrations.run_upgrades(source, "sqlite")
+        _write_once(source, "sqlite")
+        ((original,),) = source.execute("SELECT id FROM catalog").fetchall()
+        dump = list(source.iterdump())
+        catalog_rows = re.compile(r'^INSERT INTO "?catalog"?\s')
+        assert any(catalog_rows.match(line) for line in dump)
+        target.executescript("\n".join(line for line in dump if not catalog_rows.match(line)))
+        assert target.execute("SELECT count(*) FROM catalog").fetchone() == (0,)
+
+        target.execute("INSERT INTO catalog (singleton) VALUES (TRUE) ON CONFLICT DO NOTHING")
+        ((copy,),) = target.execute("SELECT id FROM catalog").fetchall()
+        assert copy != original
+        with pytest.raises(sqlite3.IntegrityError):
+            target.execute("DELETE FROM catalog")  # the guards came across with the table
+    finally:
+        source.close()
+        target.close()

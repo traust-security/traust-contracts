@@ -1,13 +1,16 @@
--- The catalog's identity: one row, written once by traust-core when a store is created or first
--- enrolled, never changed. It names this database's incarnation of the data model, so state kept
--- outside the database - an object store bound to the catalog whose rows name its bytes - can
--- tell its own catalog from a restored or cloned copy that holds a different identity (or none
--- yet). A restore or clone never copies this row forward (db/v1/traust/README.md, Catalog
--- identity): the copy's traust-core writes a new identity, and whatever was bound to the
--- original is re-bound to the copy only by a deliberate act. `singleton` admits one row; the
--- reject-mutation guards forbid any update or delete (SQLite has no truncate). Additive only.
+-- The catalog's identity: one row, written once by traust-core the first time it opens or
+-- upgrades a store whose catalog is empty, never changed. It names this database's incarnation
+-- of the data model, so state kept outside the database - an object store bound to the catalog
+-- whose rows name its bytes - can tell its own catalog from a restored or cloned copy, which
+-- holds a different identity (or none yet). A restore or clone never copies this row forward
+-- (db/v1/traust/README.md, Catalog identity). `singleton` admits one row; the id is a
+-- lowercase UUID (SQLite can't tell a generated value from a supplied one, so a writer that
+-- supplies one is trusted, as with every table); the reject-mutation guards forbid any update
+-- or delete (SQLite has no truncate). Additive only.
 CREATE TABLE IF NOT EXISTS catalog (
-    id TEXT NOT NULL DEFAULT (uuid()),
+    id TEXT NOT NULL DEFAULT (uuid()) CHECK (
+        length(id) = 36 AND id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'
+    ),
     singleton INTEGER NOT NULL DEFAULT 1 CHECK (singleton = 1),
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     PRIMARY KEY (id),
