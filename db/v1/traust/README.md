@@ -123,7 +123,9 @@ The channel's rules:
   left the row out. Every later open finds the row and keeps it. Concurrent first writers
   record one row (PostgreSQL's `ON CONFLICT DO NOTHING`; SQLite records nothing after the
   first), and each reads back the one that won.
-- **Database-minted.** On PostgreSQL the database generates the id whatever a writer supplies.
+- **Database-minted.** On PostgreSQL the database generates the id whatever a writer supplies
+  (the built-in `pg_catalog.gen_random_uuid()`, never a function a session's search path
+  resolves first).
   On SQLite the id must be a lowercase UUID, but SQLite can't tell a generated value from a
   supplied one, so a writer that supplies an id is trusted, as with every table. traust-core
   never supplies one.
@@ -143,8 +145,9 @@ that names them.
     `INSERT INTO "catalog"`).
   - Restore into a database traust-core has never opened, never data-only into an enrolled
     one, which would keep that database's identity.
-  - Before traust-core opens the copy, check the table is empty (`SELECT count(*) FROM
-    catalog` is 0). traust-core then writes a new identity, so whatever was bound to the
+  - Before traust-core opens the copy, check the table is empty: `SELECT count(*) FROM
+    traust.catalog` on PostgreSQL (schema-qualified, whatever the session's search path),
+    `SELECT count(*) FROM catalog` on SQLite, is 0. traust-core then writes a new identity, so whatever was bound to the
     original stays bound to the original. Binding the copy is a deliberate act.
 - **Byte-level copy** (a volume snapshot, a copied SQLite file, point-in-time recovery, a
   `CREATE DATABASE ... TEMPLATE` clone): it can't leave the row out, so it carries the

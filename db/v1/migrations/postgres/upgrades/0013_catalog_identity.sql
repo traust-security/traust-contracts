@@ -14,12 +14,14 @@ CREATE TABLE IF NOT EXISTS traust.catalog (
     UNIQUE (singleton)
 );
 
--- A supplied id would let a writer pin another database's identity: the database mints it.
+-- A supplied id would let a writer pin another database's identity: the database mints it,
+-- with the built-ins named outright (and a fixed search path) so no schema a session puts first
+-- can stand in for them.
 CREATE OR REPLACE FUNCTION traust.catalog_generated_id()
-RETURNS trigger LANGUAGE plpgsql AS $$
+RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $$
 BEGIN
-  NEW.id := gen_random_uuid();
-  NEW.created_at := statement_timestamp();
+  NEW.id := pg_catalog.gen_random_uuid();
+  NEW.created_at := pg_catalog.statement_timestamp();
   RETURN NEW;
 END
 $$;

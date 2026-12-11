@@ -4,12 +4,13 @@
 -- whose rows name its bytes - can tell its own catalog from a restored or cloned copy, which
 -- holds a different identity (or none yet). A restore or clone never copies this row forward
 -- (db/v1/traust/README.md, Catalog identity). `singleton` admits one row; the id is a
--- lowercase UUID (SQLite can't tell a generated value from a supplied one, so a writer that
--- supplies one is trusted, as with every table); the reject-mutation guards forbid any update
+-- lowercase UUID, all 36 bytes of it (text functions stop at an embedded NUL, so its byte length
+-- is checked); SQLite can't tell a generated value from a supplied one, so a writer that
+-- supplies one is trusted, as with every table; the reject-mutation guards forbid any update
 -- or delete (SQLite has no truncate). Additive only.
 CREATE TABLE IF NOT EXISTS catalog (
     id TEXT NOT NULL DEFAULT (uuid()) CHECK (
-        length(id) = 36 AND id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'
+        typeof(id) = 'text' AND length(CAST(id AS BLOB)) = 36 AND id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'
     ),
     singleton INTEGER NOT NULL DEFAULT 1 CHECK (singleton = 1),
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),

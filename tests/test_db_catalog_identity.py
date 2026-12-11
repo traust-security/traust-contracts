@@ -191,7 +191,8 @@ def test_sqlite_admits_only_a_lowercase_uuid() -> None:
     conn.isolation_level = None
     try:
         migrations.run_upgrades(conn, "sqlite")
-        for bad in ("not-a-uuid", str(uuid.uuid4()).upper(), ""):
+        nul = f"{uuid.uuid4()}\x00{uuid.uuid4()}"  # text functions stop at the NUL
+        for bad in ("not-a-uuid", str(uuid.uuid4()).upper(), "", nul):
             with pytest.raises(sqlite3.IntegrityError):
                 conn.execute("INSERT INTO catalog (id) VALUES (?)", (bad,))
         assert _rows(conn, "sqlite") == []
@@ -225,3 +226,21 @@ def test_a_logical_copy_that_leaves_the_row_out_has_no_identity_until_enrolled()
     finally:
         source.close()
         target.close()
+
+
+def test_a_session_search_path_never_supplies_the_identity(store: tuple[Any, str]) -> None:
+    """A schema a session puts before pg_catalog can't stand in for the built-in generator."""
+    conn, dialect = store
+    if dialect != "postgres":
+        pytest.skip("PostgreSQL resolves functions through a search path")
+    migrations.run_upgrades(conn, dialect)
+    pinned = uuid.uuid4()
+    conn.execute("CREATE SCHEMA shadow")
+    conn.execute(
+        "CREATE FUNCTION shadow.gen_random_uuid() RETURNS uuid LANGUAGE sql "
+        f"AS $$ SELECT '{pinned}'::uuid $$"
+    )
+    conn.execute("SET search_path = shadow, pg_catalog, traust")
+    conn.execute("INSERT INTO traust.catalog (singleton) VALUES (TRUE)")
+    ((recorded,),) = conn.execute("SELECT id FROM traust.catalog").fetchall()
+    assert recorded != pinned
