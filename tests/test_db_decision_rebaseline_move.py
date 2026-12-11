@@ -514,3 +514,22 @@ def test_sqlite_a_move_audit_is_a_uuid() -> None:
         assert conn.execute("SELECT count(*) FROM decision").fetchone()[0] == 0
     finally:
         conn.close()
+
+
+def test_sqlite_0013_uses_no_syntax_newer_than_the_channel() -> None:
+    """The channel runs on whatever SQLite the runtime links; UPDATE ... FROM (3.33) and window
+    functions (3.25) are newer than anything else it uses, so 0013 uses neither."""
+    import re
+
+    [script] = [p for p in migrations.upgrade_files("sqlite") if p.stem == SCRIPT]
+    code = "\n".join(
+        line.split("--", 1)[0] for line in script.read_text(encoding="utf-8").splitlines()
+    )
+    assert not re.search(r"\bOVER\s*\(", code, re.IGNORECASE)
+    for statement in code.split(";"):
+        if not re.match(r"\s*(WITH\b.*?\))?\s*UPDATE\b", statement, re.S | re.I):
+            continue
+        flat = statement
+        while (unnested := re.sub(r"\([^()]*\)", "", flat)) != flat:
+            flat = unnested  # drop every parenthesized subquery
+        assert not re.search(r"\bFROM\b", flat, re.IGNORECASE), statement

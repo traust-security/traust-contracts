@@ -19,39 +19,55 @@
 --
 -- destructive: recreate the decision append-only guard (0007's, with 0002's projection
 -- carve-out) so the five move columns are covered: an update that changes one aborts like
--- every other judged column.
+-- every other judged column. On SQLite, also drop the two connection-local tables that stage
+-- the rowid relocation below (they hold no stored data).
 -- A decision at a nonpositive rowid would sit outside the replace guard below (SQLite hands a
 -- BEFORE INSERT trigger rowid -1 when the writer names none, so only a positive rowid can be
 -- compared): each such row moves to a free positive rowid first, the smallest ones unused. With
 -- N decisions of which n sit at nonpositive rowids, 1..N holds at least n free rowids, so every
 -- row lands, with no arithmetic on rowids that could overflow; a store with no such row
--- generates nothing. The rowid is the store's own handle, never data: the row's declared id, its
--- columns and every reference to it are unchanged. The update guard below compares the rowid
--- from here on.
-WITH RECURSIVE
-    candidate(rowid_value) AS (
-        SELECT 1
-        UNION ALL
-        SELECT rowid_value + 1 FROM candidate
-        WHERE rowid_value < (
-            CASE WHEN EXISTS (SELECT 1 FROM decision WHERE rowid <= 0)
-                THEN (SELECT count(*) FROM decision) ELSE 0 END
-        )
-    ),
-    free AS (
-        SELECT rowid_value, row_number() OVER (ORDER BY rowid_value) AS k
-        FROM candidate
-        WHERE rowid_value NOT IN (SELECT rowid FROM decision WHERE rowid > 0)
-    ),
-    moving AS (
-        SELECT rowid AS old_rowid, row_number() OVER (ORDER BY rowid) AS k
-        FROM decision
-        WHERE rowid <= 0
-    )
+-- generates nothing. The mapping is staged in two connection-local tables numbered by their
+-- own rowids, then applied with a correlated update: syntax every SQLite the channel runs on
+-- accepts (no UPDATE ... FROM, no window functions). The rowid is the store's own handle, never
+-- data: the row's declared id, its columns and every reference to it are unchanged. The update
+-- guard below compares the rowid from here on.
+CREATE TEMP TABLE decision_rowid_moving_0013 (
+    k INTEGER PRIMARY KEY,
+    old_rowid INTEGER NOT NULL UNIQUE
+);
+
+INSERT INTO decision_rowid_moving_0013 (old_rowid)
+SELECT rowid FROM decision WHERE rowid <= 0 ORDER BY rowid;
+
+CREATE TEMP TABLE decision_rowid_free_0013 (
+    k INTEGER PRIMARY KEY,
+    new_rowid INTEGER NOT NULL UNIQUE
+);
+
+WITH RECURSIVE candidate(rowid_value) AS (
+    SELECT 1 WHERE EXISTS (SELECT 1 FROM decision_rowid_moving_0013)
+    UNION ALL
+    SELECT rowid_value + 1 FROM candidate
+    WHERE rowid_value < (SELECT count(*) FROM decision)
+)
+INSERT INTO decision_rowid_free_0013 (new_rowid)
+SELECT rowid_value FROM candidate
+WHERE rowid_value NOT IN (SELECT rowid FROM decision WHERE rowid > 0)
+ORDER BY rowid_value
+LIMIT (SELECT count(*) FROM decision_rowid_moving_0013);
+
 UPDATE decision
-SET rowid = free.rowid_value
-FROM moving JOIN free USING (k)
-WHERE decision.rowid = moving.old_rowid;
+SET rowid = (
+    SELECT f.new_rowid
+    FROM decision_rowid_moving_0013 AS m
+    JOIN decision_rowid_free_0013 AS f ON f.k = m.k
+    WHERE m.old_rowid = decision.rowid
+)
+WHERE rowid <= 0;
+
+DROP TABLE decision_rowid_moving_0013;
+
+DROP TABLE decision_rowid_free_0013;
 
 ALTER TABLE decision
     ADD COLUMN from_fingerprint_algo TEXT CHECK (
