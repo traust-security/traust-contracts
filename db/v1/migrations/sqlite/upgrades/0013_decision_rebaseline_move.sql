@@ -22,26 +22,36 @@
 -- every other judged column.
 -- A decision at a nonpositive rowid would sit outside the replace guard below (SQLite hands a
 -- BEFORE INSERT trigger rowid -1 when the writer names none, so only a positive rowid can be
--- compared): each such row moves to a fresh positive rowid first, above the largest rowid, or
--- below the smallest positive one when the largest leaves no room - never arithmetic on the old
--- rowid, so nothing overflows. The rowid is the store's own handle, never data: the row's
--- declared id, its columns and every reference to it are unchanged. The update guard below
--- compares the rowid from here on.
+-- compared): each such row moves to a free positive rowid first, the smallest ones unused. With
+-- N decisions of which n sit at nonpositive rowids, 1..N holds at least n free rowids, so every
+-- row lands, with no arithmetic on rowids that could overflow; a store with no such row
+-- generates nothing. The rowid is the store's own handle, never data: the row's declared id, its
+-- columns and every reference to it are unchanged. The update guard below compares the rowid
+-- from here on.
+WITH RECURSIVE
+    candidate(rowid_value) AS (
+        SELECT 1
+        UNION ALL
+        SELECT rowid_value + 1 FROM candidate
+        WHERE rowid_value < (
+            CASE WHEN EXISTS (SELECT 1 FROM decision WHERE rowid <= 0)
+                THEN (SELECT count(*) FROM decision) ELSE 0 END
+        )
+    ),
+    free AS (
+        SELECT rowid_value, row_number() OVER (ORDER BY rowid_value) AS k
+        FROM candidate
+        WHERE rowid_value NOT IN (SELECT rowid FROM decision WHERE rowid > 0)
+    ),
+    moving AS (
+        SELECT rowid AS old_rowid, row_number() OVER (ORDER BY rowid) AS k
+        FROM decision
+        WHERE rowid <= 0
+    )
 UPDATE decision
-SET rowid = moved.new_rowid
-FROM (
-    SELECT
-        rowid AS old_rowid,
-        CASE
-            WHEN (SELECT max(rowid) FROM decision) <= 9223372036854775807 - count(*) OVER ()
-                THEN (SELECT max(rowid) FROM decision) + row_number() OVER (ORDER BY rowid)
-            ELSE (SELECT min(rowid) FROM decision WHERE rowid > 0)
-                - row_number() OVER (ORDER BY rowid)
-        END AS new_rowid
-    FROM decision
-    WHERE rowid <= 0
-) AS moved
-WHERE decision.rowid = moved.old_rowid;
+SET rowid = free.rowid_value
+FROM moving JOIN free USING (k)
+WHERE decision.rowid = moving.old_rowid;
 
 ALTER TABLE decision
     ADD COLUMN from_fingerprint_algo TEXT CHECK (

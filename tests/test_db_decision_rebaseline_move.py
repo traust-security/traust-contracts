@@ -442,7 +442,14 @@ def test_sqlite_a_reused_decision_id_for_another_statement_is_refused() -> None:
 
 
 @pytest.mark.parametrize(
-    "rowids", [(5, -9223372036854775808), (0, 9223372036854775807), (-1, 3, 9223372036854775807)]
+    "rowids",
+    [
+        (5, -9223372036854775808),
+        (0, 9223372036854775807),
+        (-1, 3, 9223372036854775807),
+        (-1, 0, 1, 9223372036854775807),  # no room above, none below the smallest positive
+        (-2, -1, 0, 1, 2, 9223372036854775807),
+    ],
 )
 def test_sqlite_0013_moves_extreme_rowids_without_overflow(
     tmp_path: Path, rowids: tuple[int, ...]

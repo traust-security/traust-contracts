@@ -343,8 +343,11 @@ fingerprint then finds its finding by an exact lookup of the current fingerprint
   of its own audit (`move_assessment_id`, whose held rows the move settles) and to reports whose
   assessment was recorded after the move's decision (`assessment.created_at` later than
   `decision.created_at`); every other report, including one admitted while the review was
-  pending, reads the move's `from` side. traust-core resolves it this way and never picks
-  between two findings for one row.
+  pending, reads the move's `from` side. The report's own occurrences decide first: a row binds
+  the finding its assessment reported whose identities (current, or a move's `from` or `to`)
+  include the row's, so the times only separate findings that report both reported, as in a swap.
+  Equal times (SQLite records milliseconds) read the `from` side unless the report is the move's
+  audit. traust-core resolves it this way and never picks between two findings for one row.
 - **The audit is the finding's repository's.** The move's assessment must be one of the
   finding's repository, as a decision's `repository_ref_id` must: the rule crosses tables, so
   traust-core's decision service, the sole writer, enforces it (README question 5), and the
