@@ -7,12 +7,13 @@
 -- generates the id, whatever a writer supplies; the standard reject-mutation guards forbid any
 -- update, delete or truncate. Additive only.
 -- No IF NOT EXISTS: a relation already named catalog is not this one, and the upgrade refuses
--- it (stamping nothing) rather than guard a table of another shape. The defaults name the
--- built-ins outright, so no schema on the upgrading session's search path binds in their place.
+-- it (stamping nothing) rather than guard a table of another shape. The column types and
+-- defaults name the built-ins outright, so no type, domain or function on the upgrading
+-- session's search path binds in their place.
 CREATE TABLE traust.catalog (
-    id UUID NOT NULL DEFAULT pg_catalog.gen_random_uuid(),
-    singleton BOOLEAN NOT NULL DEFAULT TRUE CHECK (singleton),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT pg_catalog.statement_timestamp(),
+    id pg_catalog.uuid NOT NULL DEFAULT pg_catalog.gen_random_uuid(),
+    singleton pg_catalog.bool NOT NULL DEFAULT TRUE CHECK (singleton),
+    created_at pg_catalog.timestamptz NOT NULL DEFAULT pg_catalog.statement_timestamp(),
     PRIMARY KEY (id),
     UNIQUE (singleton)
 );

@@ -295,7 +295,8 @@ def test_an_upgrade_refuses_a_table_already_named_catalog(
 def test_the_upgrading_sessions_search_path_never_binds_the_defaults(
     store: tuple[Any, str], tmp_path: Path
 ) -> None:
-    """The defaults name the built-ins: a schema the upgrading session puts first never runs."""
+    """The types and defaults name the built-ins: no function or domain a schema the upgrading
+    session puts first offers binds into the table."""
     conn, dialect = store
     if dialect != "postgres":
         pytest.skip("PostgreSQL resolves functions through a search path")
@@ -309,9 +310,11 @@ def test_the_upgrading_sessions_search_path_never_binds_the_defaults(
     conn.execute("CREATE SCHEMA shadow")
     for name, returns in (("gen_random_uuid", "uuid"), ("statement_timestamp", "timestamptz")):
         conn.execute(
-            f"CREATE FUNCTION shadow.{name}() RETURNS {returns} LANGUAGE plpgsql "
+            f"CREATE FUNCTION shadow.{name}() RETURNS pg_catalog.{returns} LANGUAGE plpgsql "
             "AS $$ BEGIN RAISE EXCEPTION 'shadow function ran'; END $$"
         )
+    for name in ("uuid", "bool", "timestamptz"):  # domains that admit no value at all
+        conn.execute(f"CREATE DOMAIN shadow.{name} AS pg_catalog.{name} CHECK (VALUE IS NULL)")
     conn.execute("SET search_path = shadow, pg_catalog, traust")
     (upgrades / shipped[SCRIPT].name).write_bytes(shipped[SCRIPT].read_bytes())
     migrations.run_upgrades(conn, dialect, root=tmp_path)
