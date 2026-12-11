@@ -352,6 +352,25 @@ fingerprint then finds its finding by an exact lookup of the current fingerprint
   decision, or all null). The move to the same fingerprint is the store's check alone: JSON
   Schema can't compare two fields' values.
 
+## A recorded hold
+
+When a re-audit's report row reports a recorded finding under another identity, traust-core's
+intake holds the row for that finding's `rebaseline_mapping` review instead of admitting it.
+Upgrade `0014_review_item_row` records the hold when it happens: `review_item_row`, a child of
+`review_item` naming the held document (`artifact_id`, a report or vuln-findings document) and
+the row's position in its `findings` array (`ordinal`, from 0), one per row (`UNIQUE
+(artifact_id, ordinal)`). Settling the review reads back exactly the rows it held (D31, owner
+2026-12-11): a row an older traust-core admitted while a review was pending would otherwise look
+like a held row once "held" is derived from the current state.
+
+- **Append-only.** Reject-mutation guards refuse an update, a delete and (PostgreSQL) a truncate.
+  On SQLite the table has no hidden rowid, a repeated hold records nothing, and a replacement
+  that conflicts with a recorded hold is refused, so `REPLACE` never erases one.
+- **The writer owns the rest.** traust-core's intake, the sole writer, records holds only for a
+  report or vuln-findings document of the holding audit and a rebaseline review, and records a
+  retry once (`ON CONFLICT DO NOTHING`, then compares) at its own isolation level.
+- **Older holds.** A hold from before the upgrade was never recorded; nothing is backfilled.
+
 ## Attempt-scoped external references
 
 `finding_external_ref.assessment_id` optionally attributes an external link to one
