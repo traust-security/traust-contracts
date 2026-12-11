@@ -439,3 +439,71 @@ def test_sqlite_a_reused_decision_id_for_another_statement_is_refused() -> None:
         assert conn.execute("SELECT * FROM decision").fetchall() == before
     finally:
         conn.close()
+
+
+@pytest.mark.parametrize(
+    "rowids", [(5, -9223372036854775808), (0, 9223372036854775807), (-1, 3, 9223372036854775807)]
+)
+def test_sqlite_0013_moves_extreme_rowids_without_overflow(
+    tmp_path: Path, rowids: tuple[int, ...]
+) -> None:
+    """Moving a decision off a nonpositive rowid never overflows SQLite's 64-bit rowid, even
+    beside the smallest or largest one: each lands on a free positive rowid."""
+    conn = bootstrap_namespaces_sqlite(*MODULES)
+    conn.isolation_level = None
+    try:
+        shipped = {path.stem: path for path in migrations.upgrade_files("sqlite")}
+        upgrades = tmp_path / "sqlite" / "upgrades"
+        upgrades.mkdir(parents=True)
+        for name, path in shipped.items():
+            if name < SCRIPT:
+                (upgrades / path.name).write_bytes(path.read_bytes())
+        migrations.run_upgrades(conn, "sqlite", root=tmp_path)
+        finding = _finding(conn, "sqlite")
+        for rowid in rowids:
+            conn.execute(
+                "INSERT INTO decision (rowid, finding_id, statement_key, actor, occurred_at)"
+                " VALUES (?, ?, ?, 'machine:core', '2099-01-01T00:00:00Z')",
+                (rowid, finding, f"k{rowid}"),
+            )
+        before = conn.execute("SELECT * FROM decision ORDER BY id").fetchall()
+        (upgrades / shipped[SCRIPT].name).write_bytes(shipped[SCRIPT].read_bytes())
+
+        assert [u.name for u in migrations.run_upgrades(conn, "sqlite", root=tmp_path)] == [SCRIPT]
+
+        after = conn.execute("SELECT * FROM decision ORDER BY id").fetchall()
+        assert [tuple(row[: len(before[0])]) for row in after] == [tuple(r) for r in before]
+        moved = [row[0] for row in conn.execute("SELECT rowid FROM decision")]
+        assert min(moved) > 0 and len(set(moved)) == len(rowids)
+    finally:
+        conn.close()
+
+
+def test_sqlite_a_move_audit_is_a_uuid() -> None:
+    """SQLite's assessment keys are text by affinity only, so a legacy or imported assessment
+    could carry a blank or binary key; a move cites only a UUID-shaped text key (the view's
+    contract), whatever the referenced row holds."""
+    conn = bootstrap_namespaces_sqlite(*MODULES)
+    conn.isolation_level = None
+    try:
+        migrations.run_upgrades(conn, "sqlite")
+        finding = _finding(conn, "sqlite")
+        ref = conn.execute("SELECT id FROM repository_ref").fetchone()[0]
+        for key in ("not-a-uuid", b"\x01\x02", "00000000-0000-4000-8000-00000000000Z"):
+            conn.execute(
+                "INSERT INTO assessment (id, repository_ref_id, kind, status, assessor,"
+                " assessor_version, occurred_at) VALUES (?, ?, 'security_audit', 'completed',"
+                " 'skill:example-audit', '1.0.0', '2099-01-01T00:00:00Z')",
+                (key, ref),
+            )
+            with pytest.raises(sqlite3.IntegrityError):
+                conn.execute(
+                    "INSERT INTO decision (finding_id, statement_key, reason, actor, occurred_at,"
+                    " from_fingerprint_algo, from_fingerprint, to_fingerprint_algo,"
+                    " to_fingerprint, move_assessment_id) VALUES (?, ?, 'baseline_rewrite',"
+                    " 'machine:core', '2099-01-01T00:00:00Z', ?, ?, ?, ?, ?)",
+                    (finding, f"k{key!r}", *A_MOVE, key),
+                )
+        assert conn.execute("SELECT count(*) FROM decision").fetchone()[0] == 0
+    finally:
+        conn.close()

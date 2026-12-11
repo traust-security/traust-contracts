@@ -339,10 +339,16 @@ fingerprint then finds its finding by an exact lookup of the current fingerprint
 - **Which finding an old identity names.** `(repository_id, fingerprint_algo, fingerprint)` is
   unique among current identities only: after finding A moves off X, finding B may take X, and
   two findings may swap identities through a third. A report row stated as X names the finding
-  that held X on the side of the moves its report was admitted on. A move applies to reports of
-  its own audit (`move_assessment_id`) and of assessments recorded after that one, in
-  assessment order (`created_at`, then `id`); an earlier report reads the move's `from` side.
-  traust-core resolves it this way and never picks between two findings for one row.
+  that held X on the side of the moves its report was admitted on. A move applies to the report
+  of its own audit (`move_assessment_id`, whose held rows the move settles) and to reports whose
+  assessment was recorded after the move's decision (`assessment.created_at` later than
+  `decision.created_at`); every other report, including one admitted while the review was
+  pending, reads the move's `from` side. traust-core resolves it this way and never picks
+  between two findings for one row.
+- **The audit is the finding's repository's.** The move's assessment must be one of the
+  finding's repository, as a decision's `repository_ref_id` must: the rule crosses tables, so
+  traust-core's decision service, the sole writer, enforces it (README question 5), and the
+  store checks only that the assessment exists (and, on SQLite, that its key is UUID-shaped).
 - **Views.** `finding-records`' decision serializes the five, null when no move; its schema holds
   the same rule as the CHECK, as a condition on the first field (all set on a `baseline_rewrite`
   decision, or all null). The move to the same fingerprint is the store's check alone: JSON

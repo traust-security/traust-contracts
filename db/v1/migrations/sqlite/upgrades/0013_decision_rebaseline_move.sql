@@ -22,16 +22,31 @@
 -- every other judged column.
 -- A decision at a nonpositive rowid would sit outside the replace guard below (SQLite hands a
 -- BEFORE INSERT trigger rowid -1 when the writer names none, so only a positive rowid can be
--- compared): each such row moves to a fresh positive rowid first. The rowid is the store's own
--- handle, never data: the row's declared id, its columns and every reference to it are
--- unchanged. The update guard below compares the rowid from here on.
+-- compared): each such row moves to a fresh positive rowid first, above the largest rowid, or
+-- below the smallest positive one when the largest leaves no room - never arithmetic on the old
+-- rowid, so nothing overflows. The rowid is the store's own handle, never data: the row's
+-- declared id, its columns and every reference to it are unchanged. The update guard below
+-- compares the rowid from here on.
 UPDATE decision
-SET rowid = (SELECT max(rowid) FROM decision) + 1 - rowid
-WHERE rowid <= 0;
+SET rowid = moved.new_rowid
+FROM (
+    SELECT
+        rowid AS old_rowid,
+        CASE
+            WHEN (SELECT max(rowid) FROM decision) <= 9223372036854775807 - count(*) OVER ()
+                THEN (SELECT max(rowid) FROM decision) + row_number() OVER (ORDER BY rowid)
+            ELSE (SELECT min(rowid) FROM decision WHERE rowid > 0)
+                - row_number() OVER (ORDER BY rowid)
+        END AS new_rowid
+    FROM decision
+    WHERE rowid <= 0
+) AS moved
+WHERE decision.rowid = moved.old_rowid;
 
 ALTER TABLE decision
     ADD COLUMN from_fingerprint_algo TEXT CHECK (
-        from_fingerprint_algo IS NULL OR (typeof(from_fingerprint_algo) = 'text' AND from_fingerprint_algo <> '')
+        from_fingerprint_algo IS NULL
+        OR (typeof(from_fingerprint_algo) = 'text' AND from_fingerprint_algo <> '')
     );
 
 ALTER TABLE decision
@@ -41,7 +56,8 @@ ALTER TABLE decision
 
 ALTER TABLE decision
     ADD COLUMN to_fingerprint_algo TEXT CHECK (
-        to_fingerprint_algo IS NULL OR (typeof(to_fingerprint_algo) = 'text' AND to_fingerprint_algo <> '')
+        to_fingerprint_algo IS NULL
+        OR (typeof(to_fingerprint_algo) = 'text' AND to_fingerprint_algo <> '')
     );
 
 ALTER TABLE decision
@@ -49,10 +65,18 @@ ALTER TABLE decision
         to_fingerprint IS NULL OR (typeof(to_fingerprint) = 'text' AND to_fingerprint <> '')
     );
 
--- the move's audit, and the move's rule on its last column: all five or none, only on
--- baseline_rewrite, from != to
+-- the move's audit (a UUID-shaped text key, as the view's contract has it: SQLite's assessment
+-- keys are text by affinity only), and the move's rule on its last column: all five or none,
+-- only on baseline_rewrite, from != to
 ALTER TABLE decision
     ADD COLUMN move_assessment_id TEXT REFERENCES assessment(id) ON DELETE RESTRICT CHECK (
+        move_assessment_id IS NULL OR (
+            typeof(move_assessment_id) = 'text'
+            AND move_assessment_id GLOB replace(
+                'XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX', 'X', '[0-9a-fA-F]'
+            )
+        )
+    ) CHECK (
         (
             from_fingerprint_algo IS NULL AND from_fingerprint IS NULL
             AND to_fingerprint_algo IS NULL AND to_fingerprint IS NULL
