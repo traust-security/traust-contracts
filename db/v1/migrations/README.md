@@ -69,6 +69,21 @@ The script adds guards and no column, so nothing in a store's columns says wheth
     columns (`package_id`, `distribution`, `fork`) and `idx_finding_package`, and `0012`'s
     triggers. A store with an older or unknown shape is enrolled through Core, never stamped.
 
+## Rolling out the catalog identity (`0013_catalog_identity.sql`)
+
+The script creates the empty `catalog` table and its guards. It writes no row: traust-core
+writes the identity once, when it creates or first enrolls the store
+([db/v1/traust/README.md](../traust/README.md#catalog-identity)).
+
+- **Fresh database:** bootstrap the namespaces, then run the whole channel.
+- **Already stamped at `0012`:** `0013` is the only pending script, and it declares no
+  destructive work.
+- **Populated but not enrolled:** `0013`'s objects are a table and its triggers. Core's
+  enrollment checks the table, never a column. `stamp_channel` is for a store verified to
+  carry it.
+- **Restores and clones** never copy the row forward. Exclude its data from a logical dump;
+  a byte-level copy is the same incarnation (see the link above).
+
 ## Rolling back
 
 There is no database rollback, by design. A deployment rolls back by

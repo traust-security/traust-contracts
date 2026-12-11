@@ -1,0 +1,36 @@
+-- The catalog's identity: one row, written once by traust-core when a store is created or first
+-- enrolled, never changed. It names this database's incarnation of the data model, so state kept
+-- outside the database - an object store bound to the catalog whose rows name its bytes - can
+-- tell its own catalog from a restored or cloned copy that holds a different identity (or none
+-- yet). A restore or clone never copies this row forward (db/v1/traust/README.md, Catalog
+-- identity): the copy's traust-core writes a new identity, and whatever was bound to the
+-- original is re-bound to the copy only by a deliberate act. `singleton` admits one row; the
+-- reject-mutation guards forbid any update or delete (SQLite has no truncate). Additive only.
+CREATE TABLE IF NOT EXISTS catalog (
+    id TEXT NOT NULL DEFAULT (uuid()),
+    singleton INTEGER NOT NULL DEFAULT 1 CHECK (singleton = 1),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    PRIMARY KEY (id),
+    UNIQUE (singleton)
+);
+
+CREATE TRIGGER IF NOT EXISTS catalog_reject_update
+BEFORE UPDATE ON catalog BEGIN
+  SELECT RAISE(ABORT, 'the catalog identity is written once and never changed');
+END;
+
+CREATE TRIGGER IF NOT EXISTS catalog_reject_delete
+BEFORE DELETE ON catalog BEGIN
+  SELECT RAISE(ABORT, 'the catalog identity is written once and never changed');
+END;
+
+-- SQLite's REPLACE conflict policy deletes a conflicting row without firing its delete guard
+-- (unless recursive triggers are on), and a writer may name the hidden rowid: so once the row is
+-- recorded, any further insert records nothing, whatever its conflict clause or rowid - the
+-- outcome PostgreSQL's ON CONFLICT DO NOTHING gives the identity's first writer race.
+CREATE TRIGGER IF NOT EXISTS catalog_reject_replace
+BEFORE INSERT ON catalog
+WHEN EXISTS (SELECT 1 FROM catalog)
+BEGIN
+  SELECT RAISE(IGNORE);
+END;
