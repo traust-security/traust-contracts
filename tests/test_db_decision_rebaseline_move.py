@@ -88,17 +88,37 @@ def _finding(conn: Any, dialect: str) -> Any:
         f" VALUES ({m}, 'v3', {m}, 't')",
         (repo, "b" * 64),
     )
+    conn.execute(
+        f"INSERT INTO {t('repository_ref')} (repository_id, sha) VALUES ({m}, {m})",
+        (repo, "c" * 40),
+    )
+    ref = conn.execute(f"SELECT id FROM {t('repository_ref')}").fetchone()[0]
+    conn.execute(
+        f"INSERT INTO {t('assessment')} (repository_ref_id, kind, status, assessor,"
+        f" assessor_version, occurred_at) VALUES ({m}, 'security_audit', 'completed',"
+        " 'skill:example-audit', '1.0.0', '2099-01-01T00:00:00Z')",
+        (ref,),
+    )
     return conn.execute(f"SELECT id FROM {t('finding')}").fetchone()[0]
 
 
 def _insert(dialect: str) -> str:
-    m = _m(dialect)
+    """A decision with a move (four fingerprint fields) and, when the move is set, the
+    assessment it was settled from (the store's one assessment, see _finding)."""
+    m, t = _m(dialect), (lambda name: _t(dialect, name))
     return (
-        f"INSERT INTO {_t(dialect, 'decision')} (finding_id, statement_key, reason, actor,"
+        f"INSERT INTO {t('decision')} (finding_id, statement_key, reason, actor,"
         " occurred_at, from_fingerprint_algo, from_fingerprint, to_fingerprint_algo,"
-        f" to_fingerprint) VALUES ({m}, {m}, {m}, 'machine:core', '2099-01-01T00:00:00Z',"
-        f" {m}, {m}, {m}, {m})"
+        f" to_fingerprint, move_assessment_id) VALUES ({m}, {m}, {m}, 'machine:core',"
+        f" '2099-01-01T00:00:00Z', {m}, {m}, {m}, {m},"
+        f" CASE WHEN CAST({m} AS TEXT) IS NULL THEN NULL"
+        f" ELSE (SELECT id FROM {t('assessment')} ORDER BY created_at, id LIMIT 1) END)"
     )
+
+
+def _run(conn: Any, statement: str, params: tuple) -> Any:
+    """Execute a _insert statement: the move's assessment follows its first field."""
+    return conn.execute(statement, (*params, params[3]))
 
 
 def test_an_existing_decision_keeps_its_row_and_records_no_move(
@@ -138,9 +158,9 @@ def test_a_baseline_rewrite_records_its_whole_move(store: tuple[Any, str]) -> No
     conn, dialect = store
     migrations.run_upgrades(conn, dialect)
     finding = _finding(conn, dialect)
-    conn.execute(_insert(dialect), (finding, "k1", "baseline_rewrite", *A_MOVE))
-    conn.execute(_insert(dialect), (finding, "k2", "baseline_rewrite", None, None, None, None))
-    conn.execute(_insert(dialect), (finding, "k3", "data_error", None, None, None, None))
+    _run(conn, _insert(dialect), (finding, "k1", "baseline_rewrite", *A_MOVE))
+    _run(conn, _insert(dialect), (finding, "k2", "baseline_rewrite", None, None, None, None))
+    _run(conn, _insert(dialect), (finding, "k3", "data_error", None, None, None, None))
     columns = ", ".join(MOVE)
     rows = conn.execute(
         f"SELECT statement_key, {columns} FROM {_t(dialect, 'decision')} ORDER BY statement_key"
@@ -163,7 +183,7 @@ def test_only_a_baseline_rewrite_moves_and_only_whole(store: tuple[Any, str]) ->
 
     def refuses(reason: str | None, move: tuple[str | None, ...]) -> None:
         with pytest.raises(refused):  # both stores autocommit: a refusal poisons nothing
-            conn.execute(_insert(dialect), (finding, f"r{next(keys)}", reason, *move))
+            _run(conn, _insert(dialect), (finding, f"r{next(keys)}", reason, *move))
 
     for reason in ("data_error", "schema_migration", "operator_error", None):
         refuses(reason, A_MOVE)
@@ -188,8 +208,8 @@ def test_a_move_is_fixed_at_insert(store: tuple[Any, str]) -> None:
     _, guard = _errors(dialect)
     m, decision = _m(dialect), _t(dialect, "decision")
     finding = _finding(conn, dialect)
-    conn.execute(_insert(dialect), (finding, "moved", "baseline_rewrite", *A_MOVE))
-    conn.execute(_insert(dialect), (finding, "plain", "baseline_rewrite", None, None, None, None))
+    _run(conn, _insert(dialect), (finding, "moved", "baseline_rewrite", *A_MOVE))
+    _run(conn, _insert(dialect), (finding, "plain", "baseline_rewrite", None, None, None, None))
 
     def refuses(statement: str, params: tuple = ()) -> None:
         with pytest.raises(guard):
@@ -219,7 +239,7 @@ def test_a_recorded_move_is_never_deleted(store: tuple[Any, str]) -> None:
     _, guard = _errors(dialect)
     decision = _t(dialect, "decision")
     finding = _finding(conn, dialect)
-    conn.execute(_insert(dialect), (finding, "moved", "baseline_rewrite", *A_MOVE))
+    _run(conn, _insert(dialect), (finding, "moved", "baseline_rewrite", *A_MOVE))
     with pytest.raises(guard):
         conn.execute(f"DELETE FROM {decision} WHERE statement_key = 'moved'")
     if dialect == "postgres":
@@ -238,7 +258,7 @@ def test_sqlite_move_fields_are_text() -> None:
         for n in range(4):
             move = tuple(v.encode() if i == n else v for i, v in enumerate(A_MOVE))
             with pytest.raises(sqlite3.IntegrityError):
-                conn.execute(_insert("sqlite"), (finding, f"b{n}", "baseline_rewrite", *move))
+                _run(conn, _insert("sqlite"), (finding, f"b{n}", "baseline_rewrite", *move))
         assert conn.execute("SELECT count(*) FROM decision").fetchone()[0] == 0
     finally:
         conn.close()
@@ -254,15 +274,16 @@ def test_sqlite_replace_never_rewrites_a_recorded_decision() -> None:
     try:
         migrations.run_upgrades(conn, "sqlite")
         finding = _finding(conn, "sqlite")
-        conn.execute(_insert("sqlite"), (finding, "moved", "baseline_rewrite", *A_MOVE))
+        _run(conn, _insert("sqlite"), (finding, "moved", "baseline_rewrite", *A_MOVE))
         rowid = conn.execute("SELECT rowid FROM decision").fetchone()[0]
         other = ("v2", "c" * 64, "v3", "d" * 64)
         for recursive in ("OFF", "ON"):
             conn.execute(f"PRAGMA recursive_triggers = {recursive}")
             before = conn.execute("SELECT rowid, * FROM decision ORDER BY id").fetchall()
             replace = _insert("sqlite").replace("INSERT INTO", "INSERT OR REPLACE INTO")
-            conn.execute(replace, (finding, "moved", "baseline_rewrite", *other))
-            conn.execute(
+            _run(conn, replace, (finding, "moved", "baseline_rewrite", *other))
+            _run(
+                conn,
                 _insert("sqlite") + " ON CONFLICT (finding_id, statement_key) DO NOTHING",
                 (finding, "moved", "baseline_rewrite", *other),
             )
@@ -280,17 +301,16 @@ def test_sqlite_replace_never_rewrites_a_recorded_decision() -> None:
                         (bad, finding, f"neg{bad}{recursive}"),
                     )
             assert conn.execute("SELECT rowid, * FROM decision ORDER BY id").fetchall() == before
-        conn.execute(_insert("sqlite"), (finding, "next", "baseline_rewrite", *other))
+        _run(conn, _insert("sqlite"), (finding, "next", "baseline_rewrite", *other))
         assert conn.execute("SELECT count(*) FROM decision").fetchone()[0] == 2
     finally:
         conn.close()
 
 
-def test_sqlite_0013_refuses_a_store_holding_a_decision_at_a_nonpositive_rowid(
-    tmp_path: Path,
-) -> None:
+def test_sqlite_0013_moves_a_decision_off_a_nonpositive_rowid(tmp_path: Path) -> None:
     """A decision already at a nonpositive rowid would sit outside the replace guard: 0013
-    refuses to apply there and stamps nothing, and applies once the row is moved."""
+    moves each such row to a fresh positive rowid (its declared id, columns and every reference
+    to it unchanged) and applies, so no recorded decision is outside the guard."""
     conn = bootstrap_namespaces_sqlite(*MODULES)
     conn.isolation_level = None
     try:
@@ -302,14 +322,120 @@ def test_sqlite_0013_refuses_a_store_holding_a_decision_at_a_nonpositive_rowid(
                 (upgrades / path.name).write_bytes(path.read_bytes())
         migrations.run_upgrades(conn, "sqlite", root=tmp_path)
         finding = _finding(conn, "sqlite")
-        conn.execute(
-            "INSERT INTO decision (rowid, finding_id, statement_key, actor, occurred_at)"
-            " VALUES (-1, ?, 'k', 'machine:core', '2099-01-01T00:00:00Z')",
-            (finding,),
-        )
+        for rowid in (5, -1, 0, -5):
+            conn.execute(
+                "INSERT INTO decision (rowid, finding_id, statement_key, actor, occurred_at)"
+                " VALUES (?, ?, ?, 'machine:core', '2099-01-01T00:00:00Z')",
+                (rowid, finding, f"k{rowid}"),
+            )
+        before = conn.execute("SELECT * FROM decision ORDER BY id").fetchall()
         (upgrades / shipped[SCRIPT].name).write_bytes(shipped[SCRIPT].read_bytes())
-        with pytest.raises(migrations.MigrationError, match=SCRIPT):
-            migrations.run_upgrades(conn, "sqlite", root=tmp_path)
-        assert SCRIPT not in {row[0] for row in conn.execute("SELECT name FROM db_upgrade")}
+
+        assert [u.name for u in migrations.run_upgrades(conn, "sqlite", root=tmp_path)] == [SCRIPT]
+
+        after = conn.execute("SELECT * FROM decision ORDER BY id").fetchall()
+        assert [tuple(row[: len(before[0])]) for row in after] == [tuple(r) for r in before]
+        rowids = [row[0] for row in conn.execute("SELECT rowid FROM decision")]
+        assert min(rowids) > 0 and len(set(rowids)) == 4
+        assert (
+            conn.execute("SELECT rowid FROM decision WHERE statement_key = 'k5'").fetchone()[0] == 5
+        )
+    finally:
+        conn.close()
+
+
+def test_a_move_names_the_assessment_it_was_settled_from(store: tuple[Any, str]) -> None:
+    """The move's audit: the assessment the person settled the move from, set only with the
+    four fingerprint fields on a baseline_rewrite decision, a stored assessment, and fixed at
+    insert. It tells which side of a move a report was admitted on."""
+    conn, dialect = store
+    migrations.run_upgrades(conn, dialect)
+    refused, guard = _errors(dialect)
+    m, t = _m(dialect), (lambda name: _t(dialect, name))
+    finding = _finding(conn, dialect)
+    audit = conn.execute(f"SELECT id FROM {t('assessment')}").fetchone()[0]
+    columns = (
+        "finding_id, statement_key, reason, actor, occurred_at, from_fingerprint_algo,"
+        " from_fingerprint, to_fingerprint_algo, to_fingerprint, move_assessment_id"
+    )
+    insert = (
+        f"INSERT INTO {t('decision')} ({columns}) VALUES ({m}, {m}, {m}, 'machine:core',"
+        f" '2099-01-01T00:00:00Z', {m}, {m}, {m}, {m}, {m})"
+    )
+    conn.execute(insert, (finding, "whole", "baseline_rewrite", *A_MOVE, audit))
+    assert (
+        conn.execute(
+            f"SELECT move_assessment_id FROM {t('decision')} WHERE statement_key = 'whole'"
+        ).fetchone()[0]
+        == audit
+    )
+    other = "00000000-0000-4000-8000-000000000000"
+    for key, reason, move, settled_from, error in (
+        ("no-audit", "baseline_rewrite", A_MOVE, None, refused),  # a move names its audit
+        ("audit-only", "baseline_rewrite", (None,) * 4, audit, refused),  # never alone
+        ("other-reason", "data_error", (None,) * 4, audit, refused),
+        ("unknown", "baseline_rewrite", A_MOVE, other, Exception),  # a stored assessment
+    ):
+        with pytest.raises(error):
+            conn.execute(insert, (finding, key, reason, *move, settled_from))
+    conn.execute(insert, (finding, "plain", "baseline_rewrite", None, None, None, None, None))
+    with pytest.raises(guard):
+        conn.execute(
+            f"UPDATE {t('decision')} SET move_assessment_id = NULL WHERE statement_key = 'whole'"
+        )
+
+
+def test_sqlite_a_decision_rowid_never_moves() -> None:
+    """The update guard compares the hidden rowid too, so UPDATE OR REPLACE can't trade a
+    recorded decision's rowid for another's (deleting that one without its delete guard)."""
+    conn = bootstrap_namespaces_sqlite(*MODULES)
+    conn.isolation_level = None
+    try:
+        migrations.run_upgrades(conn, "sqlite")
+        finding = _finding(conn, "sqlite")
+        _run(conn, _insert("sqlite"), (finding, "moved", "baseline_rewrite", *A_MOVE))
+        _run(conn, _insert("sqlite"), (finding, "plain", "data_error", None, None, None, None))
+        moved, plain = (
+            conn.execute("SELECT rowid FROM decision WHERE statement_key = ?", (k,)).fetchone()[0]
+            for k in ("moved", "plain")
+        )
+        free = max(moved, plain) + 10
+        for recursive in ("OFF", "ON"):
+            conn.execute(f"PRAGMA recursive_triggers = {recursive}")
+            with pytest.raises(sqlite3.IntegrityError):
+                conn.execute("UPDATE decision SET rowid = ? WHERE rowid = ?", (free, plain))
+            with pytest.raises(sqlite3.IntegrityError):
+                conn.execute(
+                    "UPDATE OR REPLACE decision SET rowid = ? WHERE rowid = ?", (moved, plain)
+                )
+            assert conn.execute("SELECT count(*) FROM decision").fetchone()[0] == 2
+    finally:
+        conn.close()
+
+
+def test_sqlite_a_reused_decision_id_for_another_statement_is_refused() -> None:
+    """A retry of a recorded statement stays a no-op, but an insert that reuses a recorded
+    decision's id for a different statement is refused (it would otherwise be skipped as a
+    retry, and the new move lost), whatever its conflict clause."""
+    conn = bootstrap_namespaces_sqlite(*MODULES)
+    conn.isolation_level = None
+    try:
+        migrations.run_upgrades(conn, "sqlite")
+        finding = _finding(conn, "sqlite")
+        _run(conn, _insert("sqlite"), (finding, "moved", "baseline_rewrite", *A_MOVE))
+        recorded = conn.execute("SELECT id FROM decision").fetchone()[0]
+        before = conn.execute("SELECT * FROM decision").fetchall()
+        reuse = (
+            "INSERT INTO decision (id, finding_id, statement_key, actor, occurred_at)"
+            " VALUES (?, ?, 'another', 'machine:core', '2099-01-01T00:00:00Z')"
+        )
+        for suffix in ("", " ON CONFLICT (finding_id, statement_key) DO NOTHING"):
+            with pytest.raises(sqlite3.IntegrityError):
+                conn.execute(reuse + suffix, (recorded, finding))
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                reuse.replace("INSERT INTO", "INSERT OR REPLACE INTO"), (recorded, finding)
+            )
+        assert conn.execute("SELECT * FROM decision").fetchall() == before
     finally:
         conn.close()

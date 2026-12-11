@@ -1228,27 +1228,6 @@
     "decision": {
       "description": "One judgement on a finding; corrections are new decisions.",
       "type": "object",
-      "anyOf": [
-        {
-          "description": "No rebaseline move: the four move fields are all null.",
-          "properties": {
-            "from_fingerprint_algo": {"type": "null"},
-            "from_fingerprint": {"type": "null"},
-            "to_fingerprint_algo": {"type": "null"},
-            "to_fingerprint": {"type": "null"}
-          }
-        },
-        {
-          "description": "A rebaseline move: all four set, only on a baseline_rewrite decision (the store's CHECK).",
-          "properties": {
-            "reason": {"const": "baseline_rewrite"},
-            "from_fingerprint_algo": {"type": "string"},
-            "from_fingerprint": {"type": "string"},
-            "to_fingerprint_algo": {"type": "string"},
-            "to_fingerprint": {"type": "string"}
-          }
-        }
-      ],
       "required": [
         "id",
         "created_at",
@@ -1274,8 +1253,32 @@
         "from_fingerprint_algo",
         "from_fingerprint",
         "to_fingerprint_algo",
-        "to_fingerprint"
+        "to_fingerprint",
+        "move_assessment_id"
       ],
+      "if": {
+        "description": "A rebaseline move: its first field is set.",
+        "properties": {"from_fingerprint_algo": {"type": "string"}}
+      },
+      "then": {
+        "description": "A move is whole and only on a baseline_rewrite decision (the store's CHECK).",
+        "properties": {
+          "reason": {"const": "baseline_rewrite"},
+          "from_fingerprint": {"type": "string"},
+          "to_fingerprint_algo": {"type": "string"},
+          "to_fingerprint": {"type": "string"},
+          "move_assessment_id": {"type": "string"}
+        }
+      },
+      "else": {
+        "description": "No move: every move field is null.",
+        "properties": {
+          "from_fingerprint": {"type": "null"},
+          "to_fingerprint_algo": {"type": "null"},
+          "to_fingerprint": {"type": "null"},
+          "move_assessment_id": {"type": "null"}
+        }
+      },
       "additionalProperties": false,
       "properties": {
         "id": {
@@ -1424,6 +1427,11 @@
           "type": ["string", "null"],
           "minLength": 1,
           "description": "The fingerprint the finding takes (decision.to_fingerprint); null when no move."
+        },
+        "move_assessment_id": {
+          "type": ["string", "null"],
+          "format": "uuid",
+          "description": "The move's audit (decision.move_assessment_id): the assessment the move was settled from, which tells which side of the move a report was admitted on; null when no move."
         }
       }
     },

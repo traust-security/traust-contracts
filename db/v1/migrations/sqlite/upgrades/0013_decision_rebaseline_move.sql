@@ -1,24 +1,33 @@
 -- A rebaseline move on the decision that confirms it: the fingerprint a finding had (from_*)
--- and the one it takes (to_*), each with its recipe id, recorded on the baseline_rewrite
--- decision traust-core's settle_move writes when a person accepts a rebaseline_mapping
--- review. A confirmed move is an event, so it is stored, as finding claims already are: a
--- report row whose stated identity was the old fingerprint still finds its finding by an
--- exact lookup of the current fingerprint or any recorded from (traust-core computes a row's
--- finding, D31 as restated 2026-12-09), and the moves are the finding's audit trail.
--- All four or none, and only on a baseline_rewrite decision: a move needs both ends, and no
--- other reason moves an identity. A move changes the fingerprint (from is never to). Set at
--- insert only, like every judged column: the decision is append-only. Existing decisions keep
--- them NULL (no move recorded); nothing is backfilled. traust-core's statement_key covers the
--- four when they are set, so two moves of one finding are two statements, not a retry.
+-- and the one it takes (to_*), each with its recipe id, and the move's audit
+-- (move_assessment_id: the assessment the move was settled from), recorded on the
+-- baseline_rewrite decision traust-core's settle_move writes when a person accepts a
+-- rebaseline_mapping review. A confirmed move is an event, so it is stored, as finding claims
+-- already are: a report row whose stated identity was the old fingerprint still finds its
+-- finding by an exact lookup of the current fingerprint or a recorded from (traust-core
+-- computes a row's finding, D31 as restated 2026-12-09), and the moves are the finding's
+-- audit trail. The audit names which side of the move a report was admitted on, so two
+-- findings swapping identities through a third leave a report one reading, not two. It is
+-- its own column: the decision refuses assessment_id beside an actor, and settle_move's
+-- decision is a person's.
+-- All five or none, and only on a baseline_rewrite decision: a move needs both ends and its
+-- audit, and no other reason moves an identity. A move changes the fingerprint (from is never
+-- to). Set at insert only, like every judged column: the decision is append-only. Existing
+-- decisions keep them NULL (no move recorded); nothing is backfilled. traust-core's
+-- statement_key covers the five when they are set, so two moves of one finding are two
+-- statements, not a retry.
 --
 -- destructive: recreate the decision append-only guard (0007's, with 0002's projection
--- carve-out) so the four move columns are covered: an update that changes one aborts like
+-- carve-out) so the five move columns are covered: an update that changes one aborts like
 -- every other judged column.
--- The store holds no decision at a nonpositive rowid, or this script stops here (abs() of the
--- smallest integer is SQLite's integer overflow error) and the runner applies nothing: such a
--- row would sit outside the replace guard below. Move it to a positive rowid first.
-SELECT CASE WHEN EXISTS (SELECT 1 FROM decision WHERE rowid <= 0)
-    THEN abs(-9223372036854775808) END;
+-- A decision at a nonpositive rowid would sit outside the replace guard below (SQLite hands a
+-- BEFORE INSERT trigger rowid -1 when the writer names none, so only a positive rowid can be
+-- compared): each such row moves to a fresh positive rowid first. The rowid is the store's own
+-- handle, never data: the row's declared id, its columns and every reference to it are
+-- unchanged. The update guard below compares the rowid from here on.
+UPDATE decision
+SET rowid = (SELECT max(rowid) FROM decision) + 1 - rowid
+WHERE rowid <= 0;
 
 ALTER TABLE decision
     ADD COLUMN from_fingerprint_algo TEXT CHECK (
@@ -35,18 +44,24 @@ ALTER TABLE decision
         to_fingerprint_algo IS NULL OR (typeof(to_fingerprint_algo) = 'text' AND to_fingerprint_algo <> '')
     );
 
--- the move's rule, on its last column: all four or none, only on baseline_rewrite, from != to
 ALTER TABLE decision
     ADD COLUMN to_fingerprint TEXT CHECK (
         to_fingerprint IS NULL OR (typeof(to_fingerprint) = 'text' AND to_fingerprint <> '')
-    ) CHECK (
+    );
+
+-- the move's audit, and the move's rule on its last column: all five or none, only on
+-- baseline_rewrite, from != to
+ALTER TABLE decision
+    ADD COLUMN move_assessment_id TEXT REFERENCES assessment(id) ON DELETE RESTRICT CHECK (
         (
             from_fingerprint_algo IS NULL AND from_fingerprint IS NULL
             AND to_fingerprint_algo IS NULL AND to_fingerprint IS NULL
+            AND move_assessment_id IS NULL
         )
         OR (
             from_fingerprint_algo IS NOT NULL AND from_fingerprint IS NOT NULL
             AND to_fingerprint_algo IS NOT NULL AND to_fingerprint IS NOT NULL
+            AND move_assessment_id IS NOT NULL
             AND reason IS NOT NULL AND reason = 'baseline_rewrite'
             AND (from_fingerprint_algo <> to_fingerprint_algo OR from_fingerprint <> to_fingerprint)
         )
@@ -54,6 +69,7 @@ ALTER TABLE decision
 
 DROP TRIGGER IF EXISTS decision_reject_update;
 
+-- the rowid is compared too, so UPDATE OR REPLACE can't trade a decision's rowid for another's
 CREATE TRIGGER decision_reject_update
 BEFORE UPDATE ON decision
 WHEN (
@@ -82,28 +98,46 @@ WHEN (
     OR NEW.from_fingerprint IS NOT OLD.from_fingerprint
     OR NEW.to_fingerprint_algo IS NOT OLD.to_fingerprint_algo
     OR NEW.to_fingerprint IS NOT OLD.to_fingerprint
+    OR NEW.move_assessment_id IS NOT OLD.move_assessment_id
+    OR NEW.rowid IS NOT OLD.rowid
 )
 BEGIN
   SELECT RAISE(ABORT, 'decision rows are append-only outside the state projection');
 END;
 
 -- SQLite's REPLACE deletes a conflicting row without firing its delete guard (unless recursive
--- triggers are on). An insert conflicting with a recorded decision, on its id or its statement
--- (finding_id, statement_key), records nothing whatever its conflict clause: the outcome of
--- core's ON CONFLICT DO NOTHING, so a retry stays a no-op and a recorded move stands.
+-- triggers are on). An insert that is a recorded statement (finding_id, statement_key) records
+-- nothing whatever its conflict clause: the outcome of core's ON CONFLICT DO NOTHING, so a
+-- retry stays a no-op and a recorded move stands. One that reuses a recorded decision's id for
+-- another statement is refused, never skipped as a retry. The two conditions never overlap.
+CREATE TRIGGER IF NOT EXISTS decision_reject_reused_id
+BEFORE INSERT ON decision
+WHEN EXISTS (
+    SELECT 1 FROM decision
+    WHERE id = NEW.id
+      AND (finding_id IS NOT NEW.finding_id OR statement_key IS NOT NEW.statement_key)
+)
+BEGIN
+  SELECT RAISE(ABORT, 'decision rows are append-only: a recorded id is another statement''s');
+END;
+
 CREATE TRIGGER IF NOT EXISTS decision_reject_replace
 BEFORE INSERT ON decision
 WHEN EXISTS (
     SELECT 1 FROM decision
-    WHERE id = NEW.id OR (finding_id = NEW.finding_id AND statement_key = NEW.statement_key)
+    WHERE finding_id = NEW.finding_id AND statement_key = NEW.statement_key
+)
+AND NOT EXISTS (
+    SELECT 1 FROM decision
+    WHERE id = NEW.id
+      AND (finding_id IS NOT NEW.finding_id OR statement_key IS NOT NEW.statement_key)
 )
 BEGIN
   SELECT RAISE(IGNORE);
 END;
 
--- A replacement keyed only on the hidden rowid is refused. SQLite hands a BEFORE INSERT trigger
--- rowid -1 when the writer names none, so only a positive rowid is compared, and no decision is
--- ever placed at a nonpositive rowid (the check above and the AFTER INSERT guard below).
+-- A replacement keyed only on the hidden rowid is refused: only a positive rowid is compared,
+-- and no decision is ever placed at a nonpositive one (moved above; refused below).
 CREATE TRIGGER IF NOT EXISTS decision_reject_rowid_replace
 BEFORE INSERT ON decision
 WHEN NEW.rowid > 0 AND EXISTS (SELECT 1 FROM decision WHERE rowid = NEW.rowid)

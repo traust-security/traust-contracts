@@ -75,6 +75,7 @@ def _decision() -> dict[str, Any]:
         "from_fingerprint": None,
         "to_fingerprint_algo": None,
         "to_fingerprint": None,
+        "move_assessment_id": None,
     }
 
 
@@ -1204,7 +1205,16 @@ def test_a_decision_carries_its_challenged_vector_never_a_score(
         validator.validate(document)
 
 
-MOVE = ("from_fingerprint_algo", "from_fingerprint", "to_fingerprint_algo", "to_fingerprint")
+MOVE = (
+    "from_fingerprint_algo",
+    "from_fingerprint",
+    "to_fingerprint_algo",
+    "to_fingerprint",
+    "move_assessment_id",
+)
+
+
+AUDIT = "00000000-0000-4000-8000-000000000009"  # the assessment the move was settled from
 
 
 def _moving(document: dict[str, Any], reason: str | None = "baseline_rewrite") -> dict[str, Any]:
@@ -1212,7 +1222,7 @@ def _moving(document: dict[str, Any], reason: str | None = "baseline_rewrite") -
     moved = copy.deepcopy(document)
     decision = _object(moved, "decision")
     decision["reason"] = reason
-    decision.update(dict(zip(MOVE, ("v2", "a" * 64, "v3", "b" * 64), strict=True)))
+    decision.update(dict(zip(MOVE, ("v2", "a" * 64, "v3", "b" * 64, AUDIT), strict=True)))
     return moved
 
 
@@ -1235,11 +1245,12 @@ def test_a_decision_carries_its_rebaseline_move(
         assert any(e.validator == "required" and name in e.message for e in errors), name
 
 
-@pytest.mark.parametrize("kept", range(1, 4))
+@pytest.mark.parametrize("kept", range(1, 5))
 def test_a_decision_never_carries_part_of_a_move(
     validator: Draft202012Validator, document: dict[str, Any], kept: int
 ) -> None:
-    """All four or none, as the store's CHECK holds: a partial move is refused."""
+    """All five or none, as the store's CHECK holds: a partial move, its audit included,
+    is refused."""
     partial = _moving(document)
     for name in MOVE[kept:]:
         _object(partial, "decision")[name] = None
@@ -1283,3 +1294,16 @@ def test_the_decision_record_names_its_vector_challenged(
     decision["cvss_vector"] = decision.pop("challenged_cvss_vector")
     with pytest.raises(ValidationError):  # the scanner's name means the observed vector
         validator.validate(document)
+
+
+def test_a_move_without_its_first_field_is_refused(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    """With no from recipe, every other move field is null: a move's other fields alone, or
+    its audit alone, never pass."""
+    for name in MOVE[1:]:
+        stray = copy.deepcopy(document)
+        _object(stray, "decision")["reason"] = "baseline_rewrite"
+        _object(stray, "decision")[name] = AUDIT if name == "move_assessment_id" else "x"
+        with pytest.raises(ValidationError):
+            validator.validate(stray)

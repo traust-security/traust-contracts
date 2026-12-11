@@ -314,30 +314,39 @@ are created, never presumed.
 When a person accepts a `rebaseline_mapping` review, traust-core's settlement writes a
 `baseline_rewrite` decision. Upgrade `0013_decision_rebaseline_move` lets that decision record
 the move it confirms: `from_fingerprint_algo` and `from_fingerprint` (the identity the finding
-had) and `to_fingerprint_algo` and `to_fingerprint` (the one it takes). A confirmed move is an
-event, so it is stored, as finding claims already are. A report row whose stated identity was
-the old fingerprint then finds its finding by an exact lookup of the current fingerprint or any
-recorded `from` (traust-core computes a row's finding, D31), and the moves are the audit trail.
+had), `to_fingerprint_algo` and `to_fingerprint` (the one it takes), and the move's audit,
+`move_assessment_id` (the assessment the move was settled from). A confirmed move is an event,
+so it is stored, as finding claims already are. A report row whose stated identity was the old
+fingerprint then finds its finding by an exact lookup of the current fingerprint or a recorded
+`from` (traust-core computes a row's finding, D31), and the moves are the audit trail.
 
-- **All four or none, only on `baseline_rewrite`.** A CHECK refuses a partial move, a move on
-  any other reason (or none), a blank field, and a move to the same fingerprint. Existing
-  decisions, and `baseline_rewrite` decisions that confirm no move, keep all four NULL.
-- **Set at insert.** The decision's append-only guard covers the four like every judged column
+- **All five or none, only on `baseline_rewrite`.** A CHECK refuses a partial move (its audit
+  included), a move on any other reason (or none), a blank field, an unknown assessment, and a
+  move to the same fingerprint. Existing decisions, and `baseline_rewrite` decisions that
+  confirm no move, keep all five NULL. The audit is its own column: a decision refuses
+  `assessment_id` beside an actor, and settlement's decision is a person's.
+- **Set at insert.** The decision's append-only guard covers the five like every judged column
   (the script recreates it, declared destructive); the state projection still updates.
-- **Statement identity.** traust-core's `statement_key` covers the four when they are set, so two
+- **Statement identity.** traust-core's `statement_key` covers the five when they are set, so two
   moves of one finding are two statements, never a retry of one. A key with no move is unchanged.
 - **Never deleted or replaced.** A decision has a delete guard on both dialects (on PostgreSQL
-  since this upgrade: `0002` had left only the update guard). On SQLite, an insert conflicting
-  with a recorded decision's id or statement records nothing, a replacement naming a recorded
-  rowid is refused, and no decision is placed at a nonpositive rowid, as on the advisory tables.
-  SQLite's move columns hold text only, so a bytes binding never stores an unmatchable BLOB.
-- **One owner for an old identity.** The unique `(repository_id, fingerprint_algo, fingerprint)`
-  covers current identities only, so after finding A moves from X, finding B may later take X.
-  A report row stated as X then names the finding that held X when the report was admitted:
-  A before A's move decision was recorded, B once B held it. traust-core resolves it as of the
-  report's admission, from the move decisions' times, and never picks between two at once.
-- **Views.** `finding-records`' decision serializes the four, null when no move; its schema
-  holds the same rule as the CHECK (all four or none, and a move only on `baseline_rewrite`).
+  since this upgrade: `0002` had left only the update guard). On SQLite, an insert repeating a
+  recorded statement records nothing, one reusing a recorded decision's id for another
+  statement is refused, a replacement naming a recorded rowid is refused, the update guard
+  compares the rowid, and no decision is placed at a nonpositive rowid (the upgrade moves any
+  such row to a fresh positive rowid; its id and columns are unchanged). SQLite's move columns
+  hold text only, so a bytes binding never stores an unmatchable BLOB.
+- **Which finding an old identity names.** `(repository_id, fingerprint_algo, fingerprint)` is
+  unique among current identities only: after finding A moves off X, finding B may take X, and
+  two findings may swap identities through a third. A report row stated as X names the finding
+  that held X on the side of the moves its report was admitted on. A move applies to reports of
+  its own audit (`move_assessment_id`) and of assessments recorded after that one, in
+  assessment order (`created_at`, then `id`); an earlier report reads the move's `from` side.
+  traust-core resolves it this way and never picks between two findings for one row.
+- **Views.** `finding-records`' decision serializes the five, null when no move; its schema holds
+  the same rule as the CHECK, as a condition on the first field (all set on a `baseline_rewrite`
+  decision, or all null). The move to the same fingerprint is the store's check alone: JSON
+  Schema can't compare two fields' values.
 
 ## Attempt-scoped external references
 
