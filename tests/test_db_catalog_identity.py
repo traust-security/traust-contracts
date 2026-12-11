@@ -244,3 +244,25 @@ def test_a_session_search_path_never_supplies_the_identity(store: tuple[Any, str
     conn.execute("INSERT INTO traust.catalog (singleton) VALUES (TRUE)")
     ((recorded,),) = conn.execute("SELECT id FROM traust.catalog").fetchall()
     assert recorded != pinned
+
+
+@pytest.mark.parametrize("encoding", ["UTF-8", "UTF-16le", "UTF-16be"])
+def test_sqlite_mints_and_checks_the_identity_in_any_text_encoding(encoding: str) -> None:
+    conn = sqlite3.connect(":memory:")
+    conn.execute(f"PRAGMA encoding = '{encoding}'")  # before any table: the store's encoding
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.create_function("uuid", 0, lambda: str(uuid.uuid4()))
+    conn.isolation_level = None
+    try:
+        for module in MODULES:
+            for path in module.bootstrap_files("sqlite"):
+                for statement in module.bootstrap_statements("sqlite", path):
+                    conn.execute(statement)
+        migrations.run_upgrades(conn, "sqlite")
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO catalog (id) VALUES (?)", (f"{uuid.uuid4()}\x00tail",))
+        _write_once(conn, "sqlite")
+        (row,) = _rows(conn, "sqlite")
+        uuid.UUID(str(row[0]))
+    finally:
+        conn.close()
