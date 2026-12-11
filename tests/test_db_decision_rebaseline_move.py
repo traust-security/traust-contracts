@@ -516,7 +516,9 @@ def test_sqlite_a_move_audit_is_a_uuid() -> None:
         conn.close()
 
 
-_WINDOW = r"\bOVER\s*(\(|[A-Za-z_]\w*)|\bWINDOW\s+[A-Za-z_]\w*\s+AS\b"
+# a window name: bare, or quoted with "", ``, [] (SQLite's identifier quotes)
+_NAME = r'(?:[A-Za-z_]\w*|"(?:[^"]|"")+"|`(?:[^`]|``)+`|\[[^\]]+\])'
+_WINDOW = rf"\bOVER\s*(?:\(|{_NAME})|\bWINDOW\s+{_NAME}\s+AS\b"
 
 
 @pytest.mark.parametrize(
@@ -524,6 +526,9 @@ _WINDOW = r"\bOVER\s*(\(|[A-Za-z_]\w*)|\bWINDOW\s+[A-Za-z_]\w*\s+AS\b"
     [
         "SELECT row_number() OVER (ORDER BY rowid) FROM decision",
         "SELECT row_number() OVER w FROM decision WINDOW w AS (ORDER BY rowid)",
+        'SELECT row_number() OVER "w" FROM decision WINDOW "w" AS (ORDER BY rowid)',
+        "SELECT row_number() OVER `w x` FROM decision WINDOW `w x` AS (ORDER BY rowid)",
+        "SELECT row_number() OVER [w] FROM decision WINDOW [w] AS (ORDER BY rowid)",
     ],
 )
 def test_the_syntax_guard_sees_inline_and_named_windows(sql: str) -> None:
@@ -589,9 +594,26 @@ def _upgrade_steps(tmp_path: Path, nonpositive: bool, rows: int = 20000) -> int:
 
 
 def test_sqlite_0013_stops_at_the_first_free_rowid(tmp_path: Path) -> None:
-    """Moving one nonpositive-rowid decision in a large store costs next to nothing beside the
-    upgrade itself: the search stops at the first free positive rowid instead of walking every
-    decision. Counted in VM steps, never wall-clock time."""
-    plain = _upgrade_steps(tmp_path / "plain", nonpositive=False)
-    moving = _upgrade_steps(tmp_path / "moving", nonpositive=True)
-    assert moving - plain < plain // 50, (plain, moving)
+    """Moving one nonpositive-rowid decision costs the same in a store ten times larger: the
+    search stops at the first free positive rowid instead of walking every decision. Counted as
+    the VM steps it adds to the upgrade at each size (never wall-clock time), so whatever the
+    upgrade itself costs on a given SQLite cancels out."""
+    added = {
+        rows: _upgrade_steps(tmp_path / f"moving{rows}", nonpositive=True, rows=rows)
+        - _upgrade_steps(tmp_path / f"plain{rows}", nonpositive=False, rows=rows)
+        for rows in (2000, 20000)
+    }
+    assert added[20000] <= added[2000] + 20, added  # in hundreds of steps
+
+
+def test_sqlite_0013_probes_each_candidate_rowid_once() -> None:
+    """The free-rowid search reuses the occupancy it probed for each candidate (is_free) instead
+    of probing again when it stages the free rowids, so a dense run of rowids costs one indexed
+    lookup per slot while the upgrade holds the write lock."""
+    import re
+
+    [script] = [p for p in migrations.upgrade_files("sqlite") if p.stem == SCRIPT]
+    code = script.read_text(encoding="utf-8")
+    search = code[code.index("WITH RECURSIVE candidate") : code.index("UPDATE decision")]
+    probes = re.findall(r"FROM decision WHERE rowid = ", search)
+    assert len(probes) == 1, len(probes)

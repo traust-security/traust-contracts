@@ -43,22 +43,22 @@ CREATE TEMP TABLE decision_rowid_free_0013 (
     new_rowid INTEGER NOT NULL UNIQUE
 );
 
--- The search walks rowids upward from 1, checks each with an indexed rowid lookup, and stops
--- once it has found as many free ones as there are rows to move: it never builds the set of
--- occupied rowids, and a store with no such row walks nothing.
-WITH RECURSIVE candidate(rowid_value, found) AS (
-    SELECT 0, 0 WHERE EXISTS (SELECT 1 FROM decision_rowid_moving_0013)
+-- The search walks rowids upward from 1 and probes each once with an indexed rowid lookup
+-- (is_free); found counts the free ones before it, and the walk stops once it has one per row to
+-- move. It never builds the set of occupied rowids, and a store with no such row walks nothing.
+WITH RECURSIVE candidate(rowid_value, is_free, found) AS (
+    SELECT 0, 0, 0 WHERE EXISTS (SELECT 1 FROM decision_rowid_moving_0013)
     UNION ALL
     SELECT
         rowid_value + 1,
-        found + (NOT EXISTS (SELECT 1 FROM decision WHERE rowid = rowid_value + 1))
+        (NOT EXISTS (SELECT 1 FROM decision WHERE rowid = rowid_value + 1)),
+        found + is_free
     FROM candidate
-    WHERE found < (SELECT count(*) FROM decision_rowid_moving_0013)
+    WHERE found + is_free < (SELECT count(*) FROM decision_rowid_moving_0013)
 )
 INSERT INTO decision_rowid_free_0013 (new_rowid)
 SELECT rowid_value FROM candidate
-WHERE rowid_value > 0
-  AND NOT EXISTS (SELECT 1 FROM decision WHERE rowid = candidate.rowid_value)
+WHERE is_free
 ORDER BY rowid_value;
 
 UPDATE decision
