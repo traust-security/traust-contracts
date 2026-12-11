@@ -1249,8 +1249,36 @@
         "ticket",
         "auto_accept_tier",
         "occurred_at",
-        "challenged_cvss_vector"
+        "challenged_cvss_vector",
+        "from_fingerprint_algo",
+        "from_fingerprint",
+        "to_fingerprint_algo",
+        "to_fingerprint",
+        "move_assessment_id"
       ],
+      "if": {
+        "description": "A rebaseline move: its first field is set.",
+        "properties": {"from_fingerprint_algo": {"type": "string"}}
+      },
+      "then": {
+        "description": "A move is whole and only on a baseline_rewrite decision (the store's CHECK).",
+        "properties": {
+          "reason": {"const": "baseline_rewrite"},
+          "from_fingerprint": {"type": "string"},
+          "to_fingerprint_algo": {"type": "string"},
+          "to_fingerprint": {"type": "string"},
+          "move_assessment_id": {"type": "string"}
+        }
+      },
+      "else": {
+        "description": "No move: every move field is null.",
+        "properties": {
+          "from_fingerprint": {"type": "null"},
+          "to_fingerprint_algo": {"type": "null"},
+          "to_fingerprint": {"type": "null"},
+          "move_assessment_id": {"type": "null"}
+        }
+      },
       "additionalProperties": false,
       "properties": {
         "id": {
@@ -1379,6 +1407,31 @@
           "type": ["string", "null"],
           "pattern": "^CVSS:(3\\.0|3\\.1|4\\.0)/",
           "description": "The challenged vector the decision holds (decision.challenged_cvss_vector): a proposal Core admitted, a person's countersign of one, or Core's re-application on a new published Base vector. Never a score; null when none."
+        },
+        "from_fingerprint_algo": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "description": "A rebaseline move's prior identity recipe (decision.from_fingerprint_algo): set, with the other three move fields, only on the baseline_rewrite decision that confirms a move; null when the decision records no move."
+        },
+        "from_fingerprint": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "description": "The fingerprint the finding had before the move (decision.from_fingerprint); null when no move."
+        },
+        "to_fingerprint_algo": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "description": "The recipe of the fingerprint the move gives the finding (decision.to_fingerprint_algo); null when no move."
+        },
+        "to_fingerprint": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "description": "The fingerprint the finding takes (decision.to_fingerprint); null when no move."
+        },
+        "move_assessment_id": {
+          "type": ["string", "null"],
+          "format": "uuid",
+          "description": "The move's audit (decision.move_assessment_id): the assessment the move was settled from, which tells which side of the move a report was admitted on; null when no move."
         }
       }
     },

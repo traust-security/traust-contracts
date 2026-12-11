@@ -116,10 +116,10 @@ The channel's rules:
 
 ## Catalog identity
 
-`catalog` (upgrade `0013_catalog_identity`) holds one row: this database's identity, a UUID.
+`catalog` (upgrade `0014_catalog_identity`) holds one row: this database's identity, a UUID.
 
 - **Written once.** traust-core writes the row the first time it opens or upgrades a store whose
-  catalog is empty: a fresh store, a store upgraded through `0013`, or a logical restore that
+  catalog is empty: a fresh store, a store upgraded through `0014`, or a logical restore that
   left the row out. Every later open finds the row and keeps it. Concurrent first writers
   record one row (PostgreSQL's `ON CONFLICT DO NOTHING`; SQLite records nothing after the
   first), and each reads back the one that won.
