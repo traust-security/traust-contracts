@@ -25,8 +25,7 @@
 -- BEFORE INSERT trigger rowid -1 when the writer names none, so only a positive rowid can be
 -- compared): each such row moves to a free positive rowid first, the smallest ones unused. With
 -- N decisions of which n sit at nonpositive rowids, 1..N holds at least n free rowids, so every
--- row lands, with no arithmetic on rowids that could overflow; a store with no such row
--- generates nothing. The mapping is staged in two connection-local tables numbered by their
+-- row lands, with no arithmetic on rowids that could overflow. The mapping is staged in two connection-local tables numbered by their
 -- own rowids, then applied with a correlated update: syntax every SQLite the channel runs on
 -- accepts (no UPDATE ... FROM, no window functions). The rowid is the store's own handle, never
 -- data: the row's declared id, its columns and every reference to it are unchanged. The update
@@ -44,17 +43,23 @@ CREATE TEMP TABLE decision_rowid_free_0013 (
     new_rowid INTEGER NOT NULL UNIQUE
 );
 
-WITH RECURSIVE candidate(rowid_value) AS (
-    SELECT 1 WHERE EXISTS (SELECT 1 FROM decision_rowid_moving_0013)
+-- The search walks rowids upward from 1, checks each with an indexed rowid lookup, and stops
+-- once it has found as many free ones as there are rows to move: it never builds the set of
+-- occupied rowids, and a store with no such row walks nothing.
+WITH RECURSIVE candidate(rowid_value, found) AS (
+    SELECT 0, 0 WHERE EXISTS (SELECT 1 FROM decision_rowid_moving_0013)
     UNION ALL
-    SELECT rowid_value + 1 FROM candidate
-    WHERE rowid_value < (SELECT count(*) FROM decision)
+    SELECT
+        rowid_value + 1,
+        found + (NOT EXISTS (SELECT 1 FROM decision WHERE rowid = rowid_value + 1))
+    FROM candidate
+    WHERE found < (SELECT count(*) FROM decision_rowid_moving_0013)
 )
 INSERT INTO decision_rowid_free_0013 (new_rowid)
 SELECT rowid_value FROM candidate
-WHERE rowid_value NOT IN (SELECT rowid FROM decision WHERE rowid > 0)
-ORDER BY rowid_value
-LIMIT (SELECT count(*) FROM decision_rowid_moving_0013);
+WHERE rowid_value > 0
+  AND NOT EXISTS (SELECT 1 FROM decision WHERE rowid = candidate.rowid_value)
+ORDER BY rowid_value;
 
 UPDATE decision
 SET rowid = (

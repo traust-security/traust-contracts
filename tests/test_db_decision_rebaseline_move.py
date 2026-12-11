@@ -516,16 +516,33 @@ def test_sqlite_a_move_audit_is_a_uuid() -> None:
         conn.close()
 
 
+_WINDOW = r"\bOVER\s*(\(|[A-Za-z_]\w*)|\bWINDOW\s+[A-Za-z_]\w*\s+AS\b"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT row_number() OVER (ORDER BY rowid) FROM decision",
+        "SELECT row_number() OVER w FROM decision WINDOW w AS (ORDER BY rowid)",
+    ],
+)
+def test_the_syntax_guard_sees_inline_and_named_windows(sql: str) -> None:
+    import re
+
+    assert re.search(_WINDOW, sql, re.IGNORECASE)
+
+
 def test_sqlite_0013_uses_no_syntax_newer_than_the_channel() -> None:
     """The channel runs on whatever SQLite the runtime links; UPDATE ... FROM (3.33) and window
-    functions (3.25) are newer than anything else it uses, so 0013 uses neither."""
+    functions (3.25), inline or named, are newer than anything else it uses, so 0013 uses
+    neither."""
     import re
 
     [script] = [p for p in migrations.upgrade_files("sqlite") if p.stem == SCRIPT]
     code = "\n".join(
         line.split("--", 1)[0] for line in script.read_text(encoding="utf-8").splitlines()
     )
-    assert not re.search(r"\bOVER\s*\(", code, re.IGNORECASE)
+    assert not re.search(_WINDOW, code, re.IGNORECASE)
     for statement in code.split(";"):
         if not re.match(r"\s*(WITH\b.*?\))?\s*UPDATE\b", statement, re.S | re.I):
             continue
@@ -533,3 +550,48 @@ def test_sqlite_0013_uses_no_syntax_newer_than_the_channel() -> None:
         while (unnested := re.sub(r"\([^()]*\)", "", flat)) != flat:
             flat = unnested  # drop every parenthesized subquery
         assert not re.search(r"\bFROM\b", flat, re.IGNORECASE), statement
+
+
+def _upgrade_steps(tmp_path: Path, nonpositive: bool, rows: int = 20000) -> int:
+    """SQLite VM steps (in hundreds) to apply 0013 to a store of `rows` decisions at high
+    rowids, plus one at rowid -1 when `nonpositive`."""
+    conn = bootstrap_namespaces_sqlite(*MODULES)
+    conn.isolation_level = None
+    try:
+        shipped = {path.stem: path for path in migrations.upgrade_files("sqlite")}
+        upgrades = tmp_path / "sqlite" / "upgrades"
+        upgrades.mkdir(parents=True)
+        for name, path in shipped.items():
+            if name < SCRIPT:
+                (upgrades / path.name).write_bytes(path.read_bytes())
+        migrations.run_upgrades(conn, "sqlite", root=tmp_path)
+        finding = _finding(conn, "sqlite")
+        conn.execute("BEGIN")
+        conn.executemany(
+            "INSERT INTO decision (rowid, finding_id, statement_key, actor, occurred_at)"
+            " VALUES (?, ?, ?, 'machine:core', '2099-01-01T00:00:00Z')",
+            [(1_000_000 + i, finding, f"k{i}") for i in range(rows)]
+            + ([(-1, finding, "neg")] if nonpositive else []),
+        )
+        conn.execute("COMMIT")
+        (upgrades / shipped[SCRIPT].name).write_bytes(shipped[SCRIPT].read_bytes())
+        steps = [0]
+
+        def count() -> int:
+            steps[0] += 1
+            return 0
+
+        conn.set_progress_handler(count, 100)
+        migrations.run_upgrades(conn, "sqlite", root=tmp_path)
+        return steps[0]
+    finally:
+        conn.close()
+
+
+def test_sqlite_0013_stops_at_the_first_free_rowid(tmp_path: Path) -> None:
+    """Moving one nonpositive-rowid decision in a large store costs next to nothing beside the
+    upgrade itself: the search stops at the first free positive rowid instead of walking every
+    decision. Counted in VM steps, never wall-clock time."""
+    plain = _upgrade_steps(tmp_path / "plain", nonpositive=False)
+    moving = _upgrade_steps(tmp_path / "moving", nonpositive=True)
+    assert moving - plain < plain // 50, (plain, moving)
