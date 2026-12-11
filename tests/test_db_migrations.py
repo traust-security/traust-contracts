@@ -37,6 +37,7 @@ SHIPPED = [
     "0010_artifact_role_report",
     "0011_finding_package",
     "0012_advisory_append_only",
+    "0013_decision_rebaseline_move",
 ]
 # the next script after the shipped channel
 FUTURE = f"{len(SHIPPED) + 1:04d}_add_note"
