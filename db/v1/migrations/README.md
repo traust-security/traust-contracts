@@ -69,6 +69,34 @@ The script adds guards and no column, so nothing in a store's columns says wheth
     columns (`package_id`, `distribution`, `fork`) and `idx_finding_package`, and `0012`'s
     triggers. A store with an older or unknown shape is enrolled through Core, never stamped.
 
+## Rolling out the catalog identity (`0014_catalog_identity.sql`)
+
+The script creates the empty `catalog` table and its guards. It writes no row. traust-core
+writes the identity the first time it opens or upgrades a store whose catalog is empty
+([db/v1/traust/README.md](../traust/README.md#catalog-identity)).
+
+- **Fresh database:** bootstrap the namespaces, then run the whole channel. traust-core's first
+  open writes the identity.
+- **Already stamped at `0013`:** `0014` is the only pending script, and it declares no
+  destructive work. The upgrade (`traust-server db upgrade --apply`) or the next open writes
+  the identity.
+- **A table or trigger already named `catalog...`:** `0014` refuses to apply and stamps nothing.
+  It never guards a relation of another shape. Raise it with the data-model owners, who decide
+  how its rows move out of the way.
+- **Populated but not enrolled:** never stamp what the store doesn't carry.
+  - `0014`'s objects are the table with its `singleton` check and unique key, plus every
+    guard: on PostgreSQL the `catalog_generated_id` function and the `catalog_generated_id`,
+    `catalog_reject_mutation` and `catalog_reject_truncate` triggers; on SQLite the
+    `catalog_reject_update`, `catalog_reject_delete` and `catalog_reject_replace` triggers.
+  - An enrollment that treats `0014` as present must verify all of them. A store with the
+    table but not every guard is refused, never stamped: a stamp installs nothing.
+  - `stamp_channel` is only for a store verified to carry them all.
+- **Restores and clones** never copy the row forward: exclude its data from a logical dump,
+  restore into a database traust-core has never opened, and check the table is empty before
+  it opens. A byte-level copy is the same incarnation; one that recovers an earlier point
+  keeps the binding's destructive uses off until the bound state is reconciled (see the link
+  above).
+
 ## Rolling back
 
 There is no database rollback, by design. A deployment rolls back by
