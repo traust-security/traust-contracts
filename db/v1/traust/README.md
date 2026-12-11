@@ -114,6 +114,30 @@ The channel's rules:
   runner and is brought on by `stamp_channel`: presumed current, every
   shipped script stamped as applied, nothing run.
 
+## Catalog identity
+
+`catalog` (upgrade `0013_catalog_identity`) holds one row: this database's identity, a UUID
+the database generates. traust-core writes it exactly once, when it creates a store or first
+enrolls one, and nothing changes it after (reject-mutation guards; a second insert records
+nothing). It identifies the incarnation, not the data: state kept outside the database is bound
+to it, so that state can tell its own catalog from a copy. The first binding is traust-core's
+object store, whose orphan pass deletes bytes only while the store is bound to the catalog that
+names them.
+
+**A restore or clone never copies the identity forward.**
+
+- A logical restore or clone (`pg_dump` / `pg_restore`, a SQLite `.dump`) excludes the row:
+  `pg_dump --exclude-table-data=traust.catalog`, or drop the `INSERT INTO catalog` line from a
+  SQLite dump. The copy opens with no identity, and its traust-core writes a new one, so
+  whatever was bound to the original stays bound to the original. Binding the copy is a
+  deliberate act, never an inherited one.
+- A byte-level copy (a volume snapshot, a copied SQLite file, point-in-time recovery, a
+  `CREATE DATABASE ... TEMPLATE` clone) cannot leave a row out, so it carries the identity: it
+  is the same incarnation. Use one only to replace the original, never beside it, and never
+  point it at the original's object store while the original still writes there.
+- Never edit, delete or re-insert the row by hand. The guards lift only inside an upgrade
+  script that restores them.
+
 ## Views
 
 Landed in `views/` (both dialects), load-ordered by `VIEW_ORDER`:
