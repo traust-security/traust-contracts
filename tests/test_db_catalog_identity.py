@@ -266,3 +266,58 @@ def test_sqlite_mints_and_checks_the_identity_in_any_text_encoding(encoding: str
         uuid.UUID(str(row[0]))
     finally:
         conn.close()
+
+
+def test_an_upgrade_refuses_a_table_already_named_catalog(
+    store: tuple[Any, str], tmp_path: Path
+) -> None:
+    """A relation of another shape at the name is refused, never guarded and stamped."""
+    conn, dialect = store
+    shipped = {path.stem: path for path in migrations.upgrade_files(dialect)}
+    upgrades = tmp_path / dialect / "upgrades"
+    upgrades.mkdir(parents=True)
+    for name, path in shipped.items():
+        if name < SCRIPT:
+            (upgrades / path.name).write_bytes(path.read_bytes())
+    migrations.run_upgrades(conn, dialect, root=tmp_path)
+    conn.execute(f"CREATE TABLE {_catalog(dialect)} (note TEXT)")
+    (upgrades / shipped[SCRIPT].name).write_bytes(shipped[SCRIPT].read_bytes())
+
+    with pytest.raises(migrations.MigrationError, match="failed to apply"):
+        migrations.run_upgrades(conn, dialect, root=tmp_path)
+
+    stamps = "db_upgrade" if dialect == "sqlite" else "traust.db_upgrade"
+    m = "?" if dialect == "sqlite" else "%s"
+    stamped = conn.execute(f"SELECT count(*) FROM {stamps} WHERE name = {m}", (SCRIPT,))
+    assert stamped.fetchone()[0] == 0
+
+
+def test_the_upgrading_sessions_search_path_never_binds_the_defaults(
+    store: tuple[Any, str], tmp_path: Path
+) -> None:
+    """The defaults name the built-ins: a schema the upgrading session puts first never runs."""
+    conn, dialect = store
+    if dialect != "postgres":
+        pytest.skip("PostgreSQL resolves functions through a search path")
+    shipped = {path.stem: path for path in migrations.upgrade_files(dialect)}
+    upgrades = tmp_path / dialect / "upgrades"
+    upgrades.mkdir(parents=True)
+    for name, path in shipped.items():
+        if name < SCRIPT:
+            (upgrades / path.name).write_bytes(path.read_bytes())
+    migrations.run_upgrades(conn, dialect, root=tmp_path)  # the channel up to this script
+    conn.execute("CREATE SCHEMA shadow")
+    for name, returns in (("gen_random_uuid", "uuid"), ("statement_timestamp", "timestamptz")):
+        conn.execute(
+            f"CREATE FUNCTION shadow.{name}() RETURNS {returns} LANGUAGE plpgsql "
+            "AS $$ BEGIN RAISE EXCEPTION 'shadow function ran'; END $$"
+        )
+    conn.execute("SET search_path = shadow, pg_catalog, traust")
+    (upgrades / shipped[SCRIPT].name).write_bytes(shipped[SCRIPT].read_bytes())
+    migrations.run_upgrades(conn, dialect, root=tmp_path)
+    conn.execute("RESET search_path")
+
+    conn.execute("SET search_path = shadow, pg_catalog, traust")
+    conn.execute("INSERT INTO traust.catalog (singleton) VALUES (TRUE)")
+
+    assert len(_rows(conn, dialect)) == 1

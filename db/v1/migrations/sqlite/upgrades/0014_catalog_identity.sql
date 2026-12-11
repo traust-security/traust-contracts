@@ -9,7 +9,9 @@
 -- generated value from a supplied one, so a writer that
 -- supplies one is trusted, as with every table; the reject-mutation guards forbid any update
 -- or delete (SQLite has no truncate). Additive only.
-CREATE TABLE IF NOT EXISTS catalog (
+-- No IF NOT EXISTS: a table or trigger already named so is not this one, and the upgrade
+-- refuses it (stamping nothing) rather than guard a table of another shape.
+CREATE TABLE catalog (
     id TEXT NOT NULL DEFAULT (uuid()) CHECK (
         typeof(id) = 'text' AND length(CAST(id AS BLOB)) = 36 * length(CAST('0' AS BLOB)) AND id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'
     ),
@@ -19,12 +21,12 @@ CREATE TABLE IF NOT EXISTS catalog (
     UNIQUE (singleton)
 );
 
-CREATE TRIGGER IF NOT EXISTS catalog_reject_update
+CREATE TRIGGER catalog_reject_update
 BEFORE UPDATE ON catalog BEGIN
   SELECT RAISE(ABORT, 'the catalog identity is written once and never changed');
 END;
 
-CREATE TRIGGER IF NOT EXISTS catalog_reject_delete
+CREATE TRIGGER catalog_reject_delete
 BEFORE DELETE ON catalog BEGIN
   SELECT RAISE(ABORT, 'the catalog identity is written once and never changed');
 END;
@@ -33,7 +35,7 @@ END;
 -- (unless recursive triggers are on), and a writer may name the hidden rowid: so once the row is
 -- recorded, any further insert records nothing, whatever its conflict clause or rowid - the
 -- outcome PostgreSQL's ON CONFLICT DO NOTHING gives the identity's first writer race.
-CREATE TRIGGER IF NOT EXISTS catalog_reject_replace
+CREATE TRIGGER catalog_reject_replace
 BEFORE INSERT ON catalog
 WHEN EXISTS (SELECT 1 FROM catalog)
 BEGIN

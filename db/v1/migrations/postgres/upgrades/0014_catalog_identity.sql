@@ -6,10 +6,13 @@
 -- (db/v1/traust/README.md, Catalog identity). `singleton` admits one row; the database always
 -- generates the id, whatever a writer supplies; the standard reject-mutation guards forbid any
 -- update, delete or truncate. Additive only.
-CREATE TABLE IF NOT EXISTS traust.catalog (
-    id UUID NOT NULL DEFAULT gen_random_uuid(),
+-- No IF NOT EXISTS: a relation already named catalog is not this one, and the upgrade refuses
+-- it (stamping nothing) rather than guard a table of another shape. The defaults name the
+-- built-ins outright, so no schema on the upgrading session's search path binds in their place.
+CREATE TABLE traust.catalog (
+    id UUID NOT NULL DEFAULT pg_catalog.gen_random_uuid(),
     singleton BOOLEAN NOT NULL DEFAULT TRUE CHECK (singleton),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT statement_timestamp(),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT pg_catalog.statement_timestamp(),
     PRIMARY KEY (id),
     UNIQUE (singleton)
 );

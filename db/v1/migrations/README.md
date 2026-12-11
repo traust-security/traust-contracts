@@ -80,6 +80,9 @@ writes the identity the first time it opens or upgrades a store whose catalog is
 - **Already stamped at `0013`:** `0014` is the only pending script, and it declares no
   destructive work. The upgrade (`traust-server db upgrade --apply`) or the next open writes
   the identity.
+- **A table or trigger already named `catalog...`:** `0014` refuses to apply and stamps nothing.
+  It never guards a relation of another shape. Raise it with the data-model owners, who decide
+  how its rows move out of the way.
 - **Populated but not enrolled:** never stamp what the store doesn't carry.
   - `0014`'s objects are the table with its `singleton` check and unique key, plus every
     guard: on PostgreSQL the `catalog_generated_id` function and the `catalog_generated_id`,
