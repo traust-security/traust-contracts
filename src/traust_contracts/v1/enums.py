@@ -207,6 +207,20 @@ class Classification(StrEnum):
     INCONCLUSIVE = "inconclusive"
 
 
+class ImpactTier(StrEnum):
+    """Impact analysis tier (tiers_executed; a call witness's producing tier)."""
+
+    L1 = "L1"
+    L4 = "L4"
+    GOVULNCHECK = "govulncheck"
+    FEATURE_PATTERN = "feature_pattern"
+    BINARY_SCAN = "binary_scan"
+    MANIFEST_SCAN = "manifest_scan"
+    SOURCE_SCAN = "source_scan"
+    SBOM_CROSS_CHECK = "sbom_cross_check"
+    AGENT_TRACE = "agent_trace"
+
+
 class SourceType(StrEnum):
     """Event source type (layer.schema.json source_type)."""
 

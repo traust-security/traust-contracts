@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
-from traust_contracts.v1.enums import Classification
+from traust_contracts.v1.enums import Classification, ImpactTier
 from traust_contracts.v1.models._base import ContractModel
 
 
@@ -39,6 +39,26 @@ class ImpactSummary(ContractModel):
     product_surfaces: list[str] = Field(default_factory=list)
 
 
+# The repository-path rule and length caps mirror the schema's call_witness contract.
+_REPO_PATH = r"^(?!/)(?![A-Za-z]:)(?![\s\S]*(?:^|/)\.{1,2}(?:/|$))[^\\\x00]+$"
+
+
+class WitnessHop(ContractModel):
+    # code-facts' path rule uses look-arounds, which the default rust regex rejects
+    model_config = ConfigDict(extra="forbid", regex_engine="python-re")
+
+    path: str = Field(min_length=1, max_length=1024, pattern=_REPO_PATH)
+    function: str = Field(min_length=1, max_length=1024)
+    line: int = Field(strict=True, ge=1)
+
+
+class CallWitness(ContractModel):
+    model_config = ConfigDict(extra="forbid")
+
+    path: list[WitnessHop] = Field(min_length=1, max_length=100)
+    tier: ImpactTier
+
+
 class RepoEvidence(ContractModel):
     l1_depends_on: bool | None = None
     l1_version_in_range: bool | None = None
@@ -46,6 +66,7 @@ class RepoEvidence(ContractModel):
     l4_packages_found: list[str] | None = None
     govulncheck: str | None = None
     govulncheck_trace: list[str] | None = None
+    call_witness: CallWitness | None = None
     feature_pattern_matches: int | None = None
     binary_string_scan: str | None = None
     needs_manual_trace: bool | None = None

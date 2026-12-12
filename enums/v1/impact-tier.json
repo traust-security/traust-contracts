@@ -1,7 +1,7 @@
 {
   "name": "impact_tier",
-  "source_schema": "impact-analysis.schema.json#/$defs/metadata/properties/tiers_executed/items",
-  "description": "Which analysis tiers were executed.",
+  "source_schema": "impact-analysis.schema.json#/$defs/impact_tier",
+  "description": "The impact tier vocabulary (tiers_executed; a witness's producing tier).",
   "values": [
     "L1",
     "L4",
@@ -10,7 +10,8 @@
     "binary_scan",
     "manifest_scan",
     "source_scan",
-    "sbom_cross_check"
+    "sbom_cross_check",
+    "agent_trace"
   ],
   "used_in_schemas": [
     "impact-analysis.schema.json"
