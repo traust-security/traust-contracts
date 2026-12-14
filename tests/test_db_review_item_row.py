@@ -324,3 +324,33 @@ def test_sqlite_a_reused_hold_id_is_refused_even_when_the_hold_repeats() -> None
             assert conn.execute("SELECT * FROM review_item_row ORDER BY id").fetchall() == before
     finally:
         conn.close()
+
+
+def test_the_hold_guards_carry_their_published_names(store: tuple[Any, str]) -> None:
+    """traust-core enrolls a store by the guard triggers it finds (its 0014 sentinel), so each
+    dialect's guards keep these names: on SQLite the id check (reject_conflict) and the
+    held-position no-op (reject_replace) are separate triggers whose conditions never overlap,
+    so their order doesn't matter."""
+    conn, dialect = store
+    migrations.run_upgrades(conn, dialect)
+    if dialect == "sqlite":
+        names = {
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'trigger'"
+                " AND tbl_name = 'review_item_row'"
+            )
+        }
+        expected = {
+            f"review_item_row_reject_{g}" for g in ("conflict", "replace", "update", "delete")
+        }
+    else:
+        names = {
+            row[0]
+            for row in conn.execute(
+                "SELECT tgname FROM pg_trigger"
+                " WHERE tgrelid = 'traust.review_item_row'::regclass AND NOT tgisinternal"
+            )
+        }
+        expected = {"review_item_row_reject_mutation", "review_item_row_reject_truncate"}
+    assert names == expected
