@@ -364,12 +364,17 @@ the row's position in its `findings` array (`ordinal`, from 0), one per row (`UN
 like a held row once "held" is derived from the current state.
 
 - **Append-only.** Reject-mutation guards refuse an update, a delete and (PostgreSQL) a truncate.
-  On SQLite the table has no hidden rowid, a repeated hold records nothing, and a replacement
-  that conflicts with a recorded hold is refused, so `REPLACE` never erases one.
+  On SQLite the table has no hidden rowid, an insert at a held position records nothing
+  (whichever review it names, as `ON CONFLICT (artifact_id, ordinal) DO NOTHING` does on both
+  dialects, so the writer compares the stored owner), and one reusing another hold's id is
+  refused, so `REPLACE` never erases a hold.
 - **The writer owns the rest.** traust-core's intake, the sole writer, records holds only for a
   report or vuln-findings document of the holding audit and a rebaseline review, and records a
   retry once (`ON CONFLICT DO NOTHING`, then compares) at its own isolation level.
-- **Older holds.** A hold from before the upgrade was never recorded; nothing is backfilled.
+- **Older holds.** A hold from before the upgrade was never recorded; nothing is backfilled. So
+  a review with no recorded hold isn't proof it held nothing: a review still pending across the
+  upgrade settles from its holds as traust-core derived them before (traust-core#592), and only
+  holds recorded from the upgrade on are read back as recorded.
 
 ## Attempt-scoped external references
 

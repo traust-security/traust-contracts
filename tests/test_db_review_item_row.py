@@ -179,7 +179,12 @@ def test_a_hold_is_recorded_once_per_row_and_never_changes(store: tuple[Any, str
             conn.execute(statement, params)
 
     other = "00000000-0000-4000-8000-000000000000"
-    refuses(refused, _insert(dialect), (second, held["report"], 1))  # one hold per position
+    if dialect == "postgres":
+        refuses(refused, _insert(dialect), (second, held["report"], 1))  # one hold per position
+    else:  # SQLite's guard records nothing at a held position; the writer compares the owner
+        conn.execute(_insert(dialect), (second, held["report"], 1))
+        owner = f"SELECT review_item_id FROM {table} WHERE ordinal = 1"
+        assert conn.execute(owner).fetchone()[0] == first
     refuses(refused, _insert(dialect), (first, held["report"], -1))  # a position
     refuses(refused, _insert(dialect), (other, held["report"], 5))  # a stored review
     refuses(refused, _insert(dialect), (first, other, 5))  # a stored document
@@ -200,9 +205,10 @@ def test_a_hold_is_recorded_once_per_row_and_never_changes(store: tuple[Any, str
 
 def test_sqlite_replace_never_erases_a_recorded_hold() -> None:
     """SQLite's REPLACE deletes a conflicting row without firing its delete guard (recursive
-    triggers off). The table has no hidden rowid, a repeat of a recorded hold records nothing,
-    and a conflicting one - another review for the position, or a reused id - is refused,
-    whatever its conflict clause. New holds still record."""
+    triggers off). The table has no hidden rowid, an insert at a held position records nothing
+    (whichever review it names, so the writer compares the stored owner as on PostgreSQL), and
+    one reusing another hold's id is refused, whatever its conflict clause. New holds still
+    record."""
     conn = bootstrap_namespaces_sqlite(*MODULES)
     conn.isolation_level = None
     try:
@@ -218,8 +224,7 @@ def test_sqlite_replace_never_erases_a_recorded_hold() -> None:
             conn.execute(f"PRAGMA recursive_triggers = {recursive}")
             before = conn.execute("SELECT * FROM review_item_row ORDER BY id").fetchall()
             conn.execute(replace, (first, held["report"], 1))  # the same hold: nothing
-            with pytest.raises(sqlite3.IntegrityError):
-                conn.execute(replace, (second, held["report"], 1))  # another review
+            conn.execute(replace, (second, held["report"], 1))  # another review: nothing
             with pytest.raises(sqlite3.IntegrityError):
                 conn.execute(
                     "INSERT OR REPLACE INTO review_item_row (id, review_item_id, artifact_id,"
@@ -272,3 +277,50 @@ def test_0014_is_additive_so_an_unattended_upgrade_applies_it() -> None:
     for dialect in ("sqlite", "postgres"):
         [script] = [u for u in migrations.pending_upgrades(dialect, {}) if u.name == SCRIPT]
         assert script.destructive is None, dialect
+
+
+def test_a_position_another_review_holds_is_a_no_op_under_do_nothing(
+    store: tuple[Any, str],
+) -> None:
+    """The writer's retry form, ON CONFLICT (artifact_id, ordinal) DO NOTHING, returns normally
+    when another review holds the position, on both dialects, so the writer reads and compares
+    the stored owner; the recorded hold is unchanged."""
+    conn, dialect = store
+    migrations.run_upgrades(conn, dialect)
+    held = _held(conn, dialect)
+    first, second = held["reviews"]
+    table = _t(dialect, "review_item_row")
+    conn.execute(_insert(dialect), (first, held["report"], 1))
+    before = conn.execute(f"SELECT * FROM {table}").fetchall()
+    conn.execute(
+        _insert(dialect) + " ON CONFLICT (artifact_id, ordinal) DO NOTHING",
+        (second, held["report"], 1),
+    )
+    assert conn.execute(f"SELECT * FROM {table}").fetchall() == before
+
+
+def test_sqlite_a_reused_hold_id_is_refused_even_when_the_hold_repeats() -> None:
+    """An insert that repeats the first hold's review and position but supplies the second
+    hold's id is refused, never skipped as a retry: the id check comes first."""
+    conn = bootstrap_namespaces_sqlite(*MODULES)
+    conn.isolation_level = None
+    try:
+        migrations.run_upgrades(conn, "sqlite")
+        held = _held(conn, "sqlite")
+        first, second = held["reviews"]
+        conn.execute(_insert("sqlite"), (first, held["report"], 1))
+        conn.execute(_insert("sqlite"), (second, held["report"], 2))
+        second_id = conn.execute("SELECT id FROM review_item_row WHERE ordinal = 2").fetchone()[0]
+        before = conn.execute("SELECT * FROM review_item_row ORDER BY id").fetchall()
+        for recursive in ("OFF", "ON"):
+            conn.execute(f"PRAGMA recursive_triggers = {recursive}")
+            for verb in ("INSERT", "INSERT OR REPLACE"):
+                with pytest.raises(sqlite3.IntegrityError, match="id"):
+                    conn.execute(
+                        f"{verb} INTO review_item_row (id, review_item_id, artifact_id, ordinal)"
+                        " VALUES (?, ?, ?, 1)",
+                        (second_id, first, held["report"]),
+                    )
+            assert conn.execute("SELECT * FROM review_item_row ORDER BY id").fetchall() == before
+    finally:
+        conn.close()

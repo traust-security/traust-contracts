@@ -14,10 +14,9 @@
 --
 -- SQLite: the table has no hidden rowid (WITHOUT ROWID), so a replacement can collide only on
 -- its declared keys, and REPLACE (which deletes a conflicting row without firing the delete
--- guard unless recursive triggers are on) never erases a hold: a repeat of a recorded hold
--- records nothing, and one that conflicts with it (another review for the position, or a reused
--- id) is refused. These are reject-mutation guards: they keep a recorded hold from being
--- replaced, nothing more.
+-- guard unless recursive triggers are on) never erases a hold: an insert at a held position
+-- records nothing, and one reusing another hold's id is refused. These are reject-mutation
+-- guards: they keep a recorded hold from being replaced, nothing more.
 CREATE TABLE IF NOT EXISTS review_item_row (
     id TEXT NOT NULL DEFAULT (uuid()),
     review_item_id TEXT NOT NULL REFERENCES review_item(id) ON DELETE RESTRICT,
@@ -32,29 +31,27 @@ CREATE TABLE IF NOT EXISTS review_item_row (
 CREATE INDEX IF NOT EXISTS idx_review_item_row_review
     ON review_item_row (review_item_id);
 
-CREATE TRIGGER IF NOT EXISTS review_item_row_reject_conflict
-BEFORE INSERT ON review_item_row
-WHEN EXISTS (
-    SELECT 1 FROM review_item_row
-    WHERE (id = NEW.id OR (artifact_id = NEW.artifact_id AND ordinal = NEW.ordinal))
-      AND NOT (
-          review_item_id IS NEW.review_item_id
-          AND artifact_id IS NEW.artifact_id AND ordinal IS NEW.ordinal
-      )
-)
-BEGIN
-  SELECT RAISE(ABORT, 'review_item_row rows are append-only: the row is held otherwise');
-END;
-
+-- One guard, its checks in order: an insert reusing another hold's id is refused (never
+-- skipped as a retry); then an insert at a held position records nothing, whichever review it
+-- names - the outcome of the writer's ON CONFLICT (artifact_id, ordinal) DO NOTHING on either
+-- dialect, after which the writer reads and compares the stored owner.
 CREATE TRIGGER IF NOT EXISTS review_item_row_reject_replace
 BEFORE INSERT ON review_item_row
-WHEN EXISTS (
-    SELECT 1 FROM review_item_row
-    WHERE review_item_id = NEW.review_item_id
-      AND artifact_id = NEW.artifact_id AND ordinal = NEW.ordinal
-)
 BEGIN
-  SELECT RAISE(IGNORE);
+  SELECT RAISE(ABORT, 'review_item_row rows are append-only: the id is another hold''s')
+  WHERE EXISTS (
+      SELECT 1 FROM review_item_row
+      WHERE id = NEW.id
+        AND NOT (
+            review_item_id IS NEW.review_item_id
+            AND artifact_id IS NEW.artifact_id AND ordinal IS NEW.ordinal
+        )
+  );
+  SELECT RAISE(IGNORE)
+  WHERE EXISTS (
+      SELECT 1 FROM review_item_row
+      WHERE artifact_id = NEW.artifact_id AND ordinal = NEW.ordinal
+  );
 END;
 
 CREATE TRIGGER IF NOT EXISTS review_item_row_reject_update
