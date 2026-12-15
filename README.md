@@ -10,6 +10,26 @@ relational contract for the one-owner data model).
 Placement first — where each kind of thing lives, and the delete test — is
 [AGENTS.md](AGENTS.md); the questions below gate the change itself.
 
+**Question zero — is the change needed at all?** The six questions below gate
+a change that is already designed. Before designing one:
+
+- **The model usually already has the fact.** This repo's own DDL comments
+  state intent and mark planned vocabularies ("contracts to add") — read the
+  schema files for the table you'd touch and its neighbours before proposing
+  anything. Placement guidance is in [AGENTS.md](AGENTS.md) ("Data-model
+  changes"), which also asks you to list the existing tables, columns and
+  artifact fields you checked for the same concept.
+- **The live schema is ground truth.** Query `information_schema` /
+  `pg_indexes` before claiming something is absent — partial indexes and
+  CHECK constraints hide from truncated `\d` output, and row data settles
+  semantics prose cannot. Never infer mutability from an `updated_at`
+  column.
+- **Derivations stay in readers.** If a reading service could recompute it
+  from stored rows without re-parsing documents, no column, no table. A
+  producer emits it? That's the only thing that lands here.
+- When in doubt, ask the owner — an invented structure that later comes off
+  costs more review than a question.
+
 
 Six questions gate every change to this repo's schemas, enums and DDL. If a
 change can't answer all six, it isn't ready — reviewers will ask, so answer
