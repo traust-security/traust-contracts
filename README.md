@@ -13,12 +13,12 @@ Placement first — where each kind of thing lives, and the delete test — is
 **Question zero — is the change needed at all?** The six questions below gate
 a change that is already designed. Before designing one:
 
-- **The model usually already has the fact.** Read the DDL comments in this
-  repo — they state intent and mark planned vocabularies ("contracts to
-  add") — and the data model
-  ([traust-foundry `architecture/data-model.md`](https://github.com/traust-security/traust-foundry/blob/main/architecture/data-model.md),
-  "Reading the model before changing it"). Most "missing" facts have a home
-  one join away.
+- **The model usually already has the fact.** This repo's own DDL comments
+  state intent and mark planned vocabularies ("contracts to add") — read the
+  schema files for the table you'd touch and its neighbours before proposing
+  anything. Placement guidance is in [AGENTS.md](AGENTS.md) ("Data-model
+  changes"), which also asks you to list the existing tables, columns and
+  artifact fields you checked for the same concept.
 - **The live schema is ground truth.** Query `information_schema` /
   `pg_indexes` before claiming something is absent — partial indexes and
   CHECK constraints hide from truncated `\d` output, and row data settles
