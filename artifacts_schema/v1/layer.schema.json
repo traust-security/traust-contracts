@@ -474,12 +474,12 @@
         "fingerprint": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
-          "description": "The annotated finding's identity as observed when this event was recorded, copied from the baseline report's finding.fingerprint. Stamped by the sanctioned write path (the events module attach_identity), never model-authored. Makes the event self-contained: finding_ref is scan-scoped and changes on re-audit, so replay previously depended on metadata.finding_aliases \u2014 a mutable table outside the Merkle tree. Under leaf_format 2 the stamp is tamper-evident for free. A historical observation, never corrected in place: if the identity later changes (moved file, recategorised CWE, algo bump) that is a NEW event."
+          "description": "The annotated finding's identity as observed when this event was recorded, traust-core's computed finding identity (services/findings/identity.py), never model-authored; an identity key anyone can compute, not an integrity check. Makes the event self-contained: finding_ref is scan-scoped and changes on re-audit, so replay previously depended on metadata.finding_aliases \u2014 a mutable table outside the Merkle tree. Under leaf_format 2 the stamp is tamper-evident for free. A historical observation, never corrected in place: if the identity later changes (moved file, recategorised CWE, algo bump) that is a NEW event."
         },
         "fingerprint_algo": {
           "type": "string",
           "pattern": "^v\\d+$",
-          "description": "Algorithm version of `fingerprint` (the identity module ALGO_VERSION, re-exported as the events module FINGERPRINT_ALGO_CURRENT); 'v2' since 2026-08-18, when empty-canonicalizing location paths were dropped from the hashed set. Recorded per event because stamps outlive recipes: both versions coexist by design (a stamp is a historical observation, never re-computed in place), so matching fingerprints across an epoch boundary means comparing this field too."
+          "description": "Algorithm version of `fingerprint` (traust-core's identity recipe ALGO_VERSION); 'v2' from 2026-08-18, when empty-canonicalizing location paths were dropped from the hashed set; 'v3' is current. Recorded per event because stamps outlive recipes: both versions coexist by design (a stamp is a historical observation, never re-computed in place), so matching fingerprints across an epoch boundary means comparing this field too."
         },
         "risk_weight": {
           "type": "object",

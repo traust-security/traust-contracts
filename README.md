@@ -213,6 +213,20 @@ row's creation time cannot order competing namings: a re-import of a previously
 recorded head must still win over an earlier observation. A line already flagged
 before it was named keeps an unknown naming time until the line is named again.
 
+## A finding's fingerprint is an identity key, not an integrity check
+
+A report's `findings[].fingerprint` is optional, with or without
+`metadata.additional.harness_version`. traust-core computes every finding's identity
+itself when it records a report (`services/findings/identity.py`); when a report states a
+fingerprint, traust-core compares it with that identity and refuses the report on a
+mismatch. A consumer never stamps one.
+
+The fingerprint is an identity key (repository, locations, CWE, ...) that anyone holding
+those inputs can compute, so it says nothing about whether a report changed. traust-core's
+SHA-256 digest of the report bytes is what guards a report against change: it is recorded
+when the report is published (`ArtifactPublisher`), checked on every read (`stored_bytes`,
+`verify()`, `attach()`), and consumers re-check it on the bytes they read.
+
 ## Algorithm-free finding identity
 
 Exact finding reads that omit `fingerprint_algo` use the schema-owned
