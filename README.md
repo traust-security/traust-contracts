@@ -10,6 +10,26 @@ relational contract for the one-owner data model).
 Placement first — where each kind of thing lives, and the delete test — is
 [AGENTS.md](AGENTS.md); the questions below gate the change itself.
 
+**Question zero — is the change needed at all?** The six questions below gate
+a change that is already designed. Before designing one:
+
+- **The model usually already has the fact.** Read the DDL comments in this
+  repo — they state intent and mark planned vocabularies ("contracts to
+  add") — and the data model
+  ([traust-foundry `architecture/data-model.md`](https://github.com/traust-security/traust-foundry/blob/main/architecture/data-model.md),
+  "Reading the model before changing it"). Most "missing" facts have a home
+  one join away.
+- **The live schema is ground truth.** Query `information_schema` /
+  `pg_indexes` before claiming something is absent — partial indexes and
+  CHECK constraints hide from truncated `\d` output, and row data settles
+  semantics prose cannot. Never infer mutability from an `updated_at`
+  column.
+- **Derivations stay in readers.** If a reading service could recompute it
+  from stored rows without re-parsing documents, no column, no table. A
+  producer emits it? That's the only thing that lands here.
+- When in doubt, ask the owner — an invented structure that later comes off
+  costs more review than a question.
+
 
 Six questions gate every change to this repo's schemas, enums and DDL. If a
 change can't answer all six, it isn't ready — reviewers will ask, so answer
