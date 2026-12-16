@@ -219,7 +219,8 @@ A report's `findings[].fingerprint` is optional, with or without
 `metadata.additional.harness_version`. traust-core computes every finding's identity
 itself when it records a report (`services/findings/identity.py`); when a report states a
 fingerprint, traust-core compares it with that identity and refuses the report on a
-mismatch. A consumer never stamps one.
+mismatch. A consumer never stamps one. A `fingerprint_algo` never comes alone: a
+harness-versioned report, and every canonical write, refuses one without its `fingerprint`.
 
 The fingerprint is an identity key (repository, locations, CWE, ...) that anyone holding
 those inputs can compute, so it says nothing about whether a report changed. traust-core's

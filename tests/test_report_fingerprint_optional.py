@@ -41,7 +41,6 @@ def test_a_stated_fingerprint_still_has_its_shape(canonical: bool) -> None:
 
 def test_a_canonical_write_refuses_an_algorithm_without_its_fingerprint() -> None:
     """A lone `fingerprint_algo` names the recipe of a stamp that is not there."""
-    _canonical_write_validator("report").validate(_harness_report(fingerprint_algo="v3"))
     writer = _canonical_write_validator("report", canonical=True)
     assert not writer.is_valid(_harness_report(fingerprint_algo="v3"))
     writer.validate(_harness_report(fingerprint="a" * 64))
@@ -53,3 +52,12 @@ def test_no_report_field_still_says_a_harness_version_requires_stamps() -> None:
     text = (SCHEMA_DIR / "report.schema.json").read_text(encoding="utf-8")
     assert "root allOf rule" not in text
     assert "requires stamped finding identity" not in text
+
+
+def test_a_harness_report_refuses_an_algorithm_without_its_fingerprint() -> None:
+    """The base schema too: a harness-versioned report's lone `fingerprint_algo` is refused."""
+    reader = _canonical_write_validator("report")
+    assert not reader.is_valid(_harness_report(fingerprint_algo="v3"))
+    historical = _harness_report(fingerprint_algo="v3")
+    del historical["metadata"]["additional"]["harness_version"]
+    reader.validate(historical)
