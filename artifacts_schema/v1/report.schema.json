@@ -1692,7 +1692,7 @@
     },
     "peach_isolation_review": {
       "description": "PEACH tenant-isolation review. Records multi-tenancy applicability and, when applicable, one entry per customer-facing interface with its complexity, sharing model, boundary type, and P.E.A.C.H. hardening gaps.",
-      "$comment": "Required top-level section for harness >= 0.15.0 (validator-enforced, mirroring the canonical-ID gate): emit {applicable: false, rationale: <why>} for single-tenant components.",
+      "$comment": "Required top-level section for code and container audits from harness >= 0.15.0 (validator-enforced, mirroring the canonical-ID gate): emit {applicable: false, rationale: <why>} for single-tenant components. A packaging repository is no tenant boundary, so an rpm-profile report omits it (metadata.audit_profile rpm).",
       "type": "object",
       "required": [
         "applicable"
