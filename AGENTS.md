@@ -2,7 +2,7 @@
 
 Python 3.11+ contract library (`traust_contracts`). Schemas, enums and DDL; traust-core is its consumer.
 
-Identity vectors are **not** here: only the harness computes identity, so no second-language port needs a shared oracle. Regression fixtures for the recipe live beside the implementation in the ledger package.
+Identity vectors are **not** here: traust-core alone computes finding identity (`services/findings/identity.py`), so no second-language port needs a shared oracle, and no report producer or consumer stamps a fingerprint. Regression fixtures for the recipe live beside that implementation.
 
 - **Before done:** `make lint-fix` then `make test` — CI enforces both; do not skip
 - **Placement — where things live:** each directory has one job, and every
