@@ -37,3 +37,19 @@ def test_a_stated_fingerprint_still_has_its_shape(canonical: bool) -> None:
     validator.validate(_harness_report(fingerprint="a" * 64, fingerprint_algo="v3"))
     assert not validator.is_valid(_harness_report(fingerprint="not-a-digest"))
     assert not validator.is_valid(_harness_report(fingerprint="a" * 64, fingerprint_algo="3"))
+
+
+def test_a_canonical_write_refuses_an_algorithm_without_its_fingerprint() -> None:
+    """A lone `fingerprint_algo` names the recipe of a stamp that is not there."""
+    _canonical_write_validator("report").validate(_harness_report(fingerprint_algo="v3"))
+    writer = _canonical_write_validator("report", canonical=True)
+    assert not writer.is_valid(_harness_report(fingerprint_algo="v3"))
+    writer.validate(_harness_report(fingerprint="a" * 64))
+
+
+def test_no_report_field_still_says_a_harness_version_requires_stamps() -> None:
+    from test_contracts import SCHEMA_DIR
+
+    text = (SCHEMA_DIR / "report.schema.json").read_text(encoding="utf-8")
+    assert "root allOf rule" not in text
+    assert "requires stamped finding identity" not in text

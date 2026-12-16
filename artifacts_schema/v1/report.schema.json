@@ -319,7 +319,7 @@
           "properties": {
             "harness_version": {
               "type": "string",
-              "description": "Semver (+ optional -sha) of the producing harness release. Its presence marks the report as modern-producer output, which requires stamped finding identity (see the root allOf rule)."
+              "description": "Semver (+ optional -sha) of the producing harness release. Its presence marks the report as modern-producer output; it does not require finding fingerprints, since traust-core computes finding identity."
             },
             "contracts_version": {
               "type": "string",
@@ -1719,6 +1719,8 @@
       "description": "Priority labels in numeric order; no urgency or deadline mapping is defined. P0-P4 are accepted uppercase spellings of p0-p4 (enums/v1/roadmap-priority.json): readers normalise them and writers store lowercase."
     },
     "canonical_finding": {
+      "$comment": "A new write's fingerprint_algo names the recipe of its fingerprint, so it never comes alone.",
+      "dependentRequired": { "fingerprint_algo": ["fingerprint"] },
       "allOf": [
         { "$ref": "#/$defs/finding" },
         {
