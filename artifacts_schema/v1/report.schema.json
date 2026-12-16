@@ -1865,5 +1865,26 @@
         }
       ]
     }
-  }
+  },
+  "allOf": [
+    {
+      "$comment": "A harness-versioned report's fingerprint_algo names the recipe of its fingerprint, so it never comes alone. A fingerprint itself is optional: traust-core computes finding identity. Reports without harness_version (historical) are unaffected.",
+      "if": {
+        "required": ["metadata"],
+        "properties": {
+          "metadata": {
+            "required": ["additional"],
+            "properties": { "additional": { "required": ["harness_version"] } }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "findings": {
+            "items": { "dependentRequired": { "fingerprint_algo": ["fingerprint"] } }
+          }
+        }
+      }
+    }
+  ]
 }
