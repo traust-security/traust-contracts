@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
@@ -24,6 +25,7 @@ from traust_contracts.v1.ops import sql as ops_sql
 from traust_contracts.v1.storage import sql as storage_sql
 
 MODULES = (storage_sql, ops_sql, ledger_sql)
+ENUMS = Path(__file__).parents[1] / "enums" / "v1"
 SHIPPED = [
     "0001_repository_disposition",
     "0002_finding_state_columns",
@@ -38,6 +40,7 @@ SHIPPED = [
     "0011_finding_package",
     "0012_advisory_append_only",
     "0013_decision_rebaseline_move",
+    "0014_assessment_impact",
 ]
 # the next script after the shipped channel
 FUTURE = f"{len(SHIPPED) + 1:04d}_add_note"
@@ -488,8 +491,11 @@ def _names(dialect: str) -> dict[str, str]:
         return {
             "finding": "finding",
             "repository": "repository",
-            "package": "package",
+            "repository_ref": "repository_ref",
             "advisory": "advisory",
+            "assessment": "assessment",
+            "package": "package",
+            "assessment_impact": "assessment_impact",
             "mark": "?",
             "true": "1",
             "false": "0",
@@ -497,8 +503,11 @@ def _names(dialect: str) -> dict[str, str]:
     return {
         "finding": "traust.finding",
         "repository": "traust.repository",
-        "package": "traust.package",
+        "repository_ref": "traust.repository_ref",
         "advisory": "traust.advisory",
+        "assessment": "traust.assessment",
+        "package": "traust.package",
+        "assessment_impact": "traust.assessment_impact",
         "mark": "%s",
         "true": "TRUE",
         "false": "FALSE",
@@ -689,6 +698,164 @@ def test_a_package_delete_reads_its_findings_through_an_index(
         ).fetchall()
     [(definition,)] = rows
     assert "package_id" in definition and "IS NOT NULL" in definition
+
+
+def _impact_parents(conn: Any, n: dict[str, str]) -> tuple[str, str, str, str]:
+    """An impact assessment, a tool_scan assessment, a stored advisory and a package."""
+    mark = n["mark"]
+    conn.execute(
+        f"INSERT INTO {n['repository']} (url, public) VALUES ({mark}, {n['true']})",
+        ("https://example.com/r1",),
+    )
+    repo = conn.execute(f"SELECT id FROM {n['repository']}").fetchone()[0]
+    conn.execute(
+        f"INSERT INTO {n['repository_ref']} (repository_id, sha) VALUES ({mark}, {mark})",
+        (repo, "a" * 40),
+    )
+    rref = conn.execute(f"SELECT id FROM {n['repository_ref']}").fetchone()[0]
+    for kind in ("impact", "tool_scan"):
+        conn.execute(
+            f"INSERT INTO {n['assessment']} (repository_ref_id, kind, status, assessor,"
+            f" assessor_version, occurred_at) VALUES ({mark}, {mark}, 'completed',"
+            " 'skill:impact', '1', '2026-12-02T00:00:00Z')",
+            (rref, kind),
+        )
+    [impact] = conn.execute(f"SELECT id FROM {n['assessment']} WHERE kind = 'impact'").fetchone()
+    [other] = conn.execute(f"SELECT id FROM {n['assessment']} WHERE kind <> 'impact'").fetchone()
+    conn.execute(f"INSERT INTO {n['advisory']} (identifier) VALUES ('CVE-2099-0101')")
+    [advisory] = conn.execute(f"SELECT id FROM {n['advisory']}").fetchone()
+    conn.execute(f"INSERT INTO {n['package']} (ecosystem, name) VALUES ('go', 'golang.org/x/net')")
+    [package] = conn.execute(f"SELECT id FROM {n['package']}").fetchone()
+    return impact, other, advisory, package
+
+
+def _impact_row(
+    conn: Any,
+    n: dict[str, str],
+    assessment: str,
+    advisory: str,
+    package: str,
+    classification: str = "likely_affected",
+    evidence_level: str | None = "manifest",
+    version: str | None = "v0.29.0",
+) -> None:
+    mark = n["mark"]
+    conn.execute(
+        f"INSERT INTO {n['assessment_impact']} (assessment_id, advisory_id, package_id, version,"
+        f" classification, evidence_level) VALUES ({mark}, {mark}, {mark}, {mark}, {mark}, {mark})",
+        (assessment, advisory, package, version, classification, evidence_level),
+    )
+
+
+def test_0014_adds_assessment_impact_and_leaves_every_assessment_as_it_was(
+    store: tuple[Any, str, type[Exception]], tmp_path: Path
+) -> None:
+    """0014 on a store that already holds assessments: every assessment row and column
+    survives unchanged (no kind-specific column lands on assessment), and the new child
+    table starts empty."""
+    conn, dialect, _ = store
+    n = _names(dialect)
+    upgrades, script = _through(conn, dialect, tmp_path, "0014_assessment_impact")
+    _impact_parents(conn, n)
+    columns = _columns(conn, dialect, "assessment")
+    before = conn.execute(f"SELECT * FROM {n['assessment']}").fetchall()
+
+    (upgrades / script.name).write_bytes(script.read_bytes())
+    applied = migrations.run_upgrades(conn, dialect, root=tmp_path)
+
+    assert [u.name for u in applied] == ["0014_assessment_impact"]
+    assert conn.execute(f"SELECT * FROM {n['assessment']}").fetchall() == before
+    assert _columns(conn, dialect, "assessment") == columns
+    assert "advisory_id" not in columns
+    assert conn.execute(f"SELECT count(*) FROM {n['assessment_impact']}").fetchone()[0] == 0
+
+
+def test_assessment_impact_holds_one_impact_assessments_facts_and_nothing_else(
+    store: tuple[Any, str, type[Exception]],
+) -> None:
+    """Every constraint, on both dialects: one row per assessment, only stored
+    assessments, advisories and packages, only registered values, unknown version and
+    ungraded evidence as NULL, never an empty string; append-only. (The parent being an
+    impact assessment is the sole writer's rule, core's impact door.)"""
+    conn, dialect, error = store
+    n = _names(dialect)
+    migrations.run_upgrades(conn, dialect)
+    impact, _, advisory, package = _impact_parents(conn, n)
+    if dialect == "postgres":
+        import psycopg
+
+        guard_error: type[Exception] = psycopg.errors.ObjectNotInPrerequisiteState
+    else:
+        guard_error = sqlite3.IntegrityError
+    missing = "00000000-0000-4000-8000-000000000000"
+
+    def refused(**row: Any) -> None:
+        with pytest.raises(error):
+            _impact_row(
+                conn, n, **{"assessment": impact, "advisory": advisory, "package": package, **row}
+            )
+
+    refused(assessment=missing)
+    refused(advisory=missing)
+    refused(package=missing)
+    refused(classification="safe")  # not an impact-classification value
+    refused(evidence_level="reachable")  # not a dependency-evidence-level value
+    refused(version="")
+    refused(evidence_level="")
+    _impact_row(conn, n, impact, advisory, package, version=None, evidence_level=None)
+    refused()  # one row per impact assessment
+    with pytest.raises(guard_error):
+        conn.execute(f"UPDATE {n['assessment_impact']} SET classification = 'affected'")
+    with pytest.raises(guard_error):
+        conn.execute(f"DELETE FROM {n['assessment_impact']}")
+    assert conn.execute(
+        f"SELECT version, classification, evidence_level FROM {n['assessment_impact']}"
+    ).fetchall() == [(None, "likely_affected", None)]
+
+
+def test_the_per_advisory_reads_ride_one_index(store: tuple[Any, str, type[Exception]]) -> None:
+    conn, dialect, _ = store
+    migrations.run_upgrades(conn, dialect)
+    if dialect == "sqlite":
+        rows = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'index'"
+            " AND name = 'idx_assessment_impact_advisory'"
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT indexdef FROM pg_indexes WHERE schemaname = 'traust'"
+            " AND indexname = 'idx_assessment_impact_advisory'"
+        ).fetchall()
+    [(definition,)] = rows
+    assert re.search(r"\(\s*advisory_id\s*,\s*assessment_id\s*\)", definition), definition
+
+
+@pytest.mark.parametrize("dialect", ["sqlite", "postgres"])
+@pytest.mark.parametrize(
+    ("column", "enum"),
+    [("classification", "impact-classification"), ("evidence_level", "dependency-evidence-level")],
+)
+def test_assessment_impacts_value_lists_are_the_contracts_enums(
+    dialect: str, column: str, enum: str
+) -> None:
+    """The DDL spells each list once per dialect; the enum is the registry. A value added to
+    one without the other fails here, not at a writer."""
+    [script] = [u for u in migrations.upgrade_files(dialect) if u.stem == "0014_assessment_impact"]
+    sql = script.read_text(encoding="utf-8")
+    listed = re.search(rf"{column} IN \(([^)]*)\)", sql)
+    assert listed is not None, (dialect, column)
+    values = set(re.findall(r"'([^']+)'", listed.group(1)))
+    registry = json.loads((ENUMS / f"{enum}.json").read_text(encoding="utf-8"))
+    assert values == set(registry["values"]), (dialect, column)
+
+
+def test_0014_is_additive_so_an_unattended_upgrade_applies_it() -> None:
+    """0014 declares no destructive work, so a rollout's seed job opens the store without an
+    operator acknowledging anything."""
+    for dialect in ("sqlite", "postgres"):
+        pending = migrations.pending_upgrades(dialect, {})
+        [script] = [u for u in pending if u.name == "0014_assessment_impact"]
+        assert script.destructive is None, dialect
 
 
 def test_a_failed_bootstrap_still_drops_the_test_database(

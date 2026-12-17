@@ -308,8 +308,6 @@ def problems(schemas: dict[str, dict], registry: dict[str, dict]) -> list[str]:
             out.append(f"{fname}: name {name!r} already used by {seen_names[name]}")
         seen_names[name] = fname
         enforced = entry.get("schema_enforced", True)
-        # only schema-enforced vocabularies are matched to schema sites by value set;
-        # operational ones are loaded by name, so they may share a set with an enforced file
         if enforced:
             if values in seen_sets:
                 out.append(f"{fname}: same value set as {seen_sets[values]}")

@@ -399,6 +399,49 @@ foreign keys reject arbitrary SQL writes. The schema's one scope guard rejects
 repository-ref moves that invalidate existing links. Existing
 `(system, ref, finding_id)` identity remains unchanged.
 
+## An assessment kind's facts: `assessment_<kind>`
+
+`assessment` is the supertype of every run: who examined what, when, with what outcome. It
+carries no kind-specific column. A kind's structured facts, the ones a named read queries,
+live in that kind's own child table, `assessment_<kind>`. Everything else a kind produces
+stays in its artifact.
+
+- **One table per registered kind, never per read.** `<kind>` is an `assessment-kind`
+  value. A new fact of that kind is a column on its table (one value per assessment) or
+  stays in the artifact. It is never a second table (`assessment_impact_cvss`, an
+  `impact_summary` rollup).
+- **Producer facts only.** Each column is what the kind's producer states (its subject and
+  outcome), never a derivation (question 1).
+- **Shape.** `id` PK, `assessment_id` FK `UNIQUE` (one row per assessment), `created_at`,
+  append-only like its parent. Classifying columns spell their contracts enum as a CHECK,
+  pinned to the enum by a test.
+- **One writer.** The kind's door in core writes the row in its parent's transaction, so
+  every assessment of the kind has its row. That the parent is of the kind is that writer's
+  rule (question 5), not a trigger.
+- **History stays; current is a read.** A new run adds rows. Readers take a branch's
+  current head (`repository_ref` is one immutable row per repository, name and sha).
+
+`assessment_impact` (upgrade `0014_assessment_impact`) is the first: one row per impact
+assessment, which is one package pin of one advisory at one commit.
+
+| Column | Fact |
+|---|---|
+| `advisory_id` | the advisory examined (FK `advisory`). The per-advisory reads ride `idx_assessment_impact_advisory (advisory_id, assessment_id)` |
+| `package_id`, `version` | the pin classified (FK `package`). `version` NULL = unresolved, never guessed |
+| `classification` | `impact-classification` |
+| `evidence_level` | `dependency-evidence-level`. NULL = ungraded, never defaulted (CVSS D8a) |
+
+Additive only, so an unattended rollout applies it.
+
+## A finding's advisory match
+
+`finding.advisory_match` (`confirmed | probable`) is registered as `advisory-match`: an
+operational vocabulary (`schema_enforced: false`), loaded by name at core's intake, with
+historical stored values kept readable. It shares a value set with `external-ref-confidence`,
+a separate concept. The registry allows that for operational vocabularies, which are never
+matched to schema sites by value set. No DDL value list: the column already holds rows, and
+SQLite cannot gain a table constraint without a rebuild.
+
 ## Pack spec
 
 `config/v1/pack.schema.json` is the shape of a workload pack's `assets.yaml` (the
