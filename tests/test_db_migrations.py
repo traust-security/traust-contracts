@@ -780,7 +780,7 @@ def test_assessment_impact_holds_one_impact_assessments_facts_and_nothing_else(
     conn, dialect, error = store
     n = _names(dialect)
     migrations.run_upgrades(conn, dialect)
-    impact, _, advisory, package = _impact_parents(conn, n)
+    impact, other, advisory, package = _impact_parents(conn, n)
     if dialect == "postgres":
         import psycopg
 
@@ -804,6 +804,24 @@ def test_assessment_impact_holds_one_impact_assessments_facts_and_nothing_else(
     refused(evidence_level="")
     _impact_row(conn, n, impact, advisory, package, version=None, evidence_level=None)
     refused()  # one row per impact assessment
+    if dialect == "sqlite":  # a replacing insert is refused too, never a silent overwrite
+        mark = n["mark"]
+        [rowid] = conn.execute(f"SELECT rowid FROM {n['assessment_impact']}").fetchone()
+        for statement, args in (
+            (
+                f"INSERT OR REPLACE INTO {n['assessment_impact']} (assessment_id, advisory_id,"
+                f" package_id, classification) VALUES ({mark}, {mark}, {mark}, 'affected')",
+                (impact, advisory, package),
+            ),
+            (
+                f"INSERT OR REPLACE INTO {n['assessment_impact']} (rowid, assessment_id,"
+                f" advisory_id, package_id, classification) VALUES ({mark}, {mark}, {mark},"
+                f" {mark}, 'affected')",
+                (rowid, other, advisory, package),
+            ),
+        ):
+            with pytest.raises(sqlite3.IntegrityError):
+                conn.execute(statement, args)
     with pytest.raises(guard_error):
         conn.execute(f"UPDATE {n['assessment_impact']} SET classification = 'affected'")
     with pytest.raises(guard_error):

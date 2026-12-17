@@ -26,6 +26,29 @@ CREATE TABLE IF NOT EXISTS assessment_impact (
 CREATE INDEX IF NOT EXISTS idx_assessment_impact_advisory
     ON assessment_impact (advisory_id, assessment_id);
 
+-- INSERT OR REPLACE would delete a recorded row without firing the delete guard: a conflict on
+-- id, assessment_id or a recorded rowid aborts instead, and no row is placed at a nonpositive
+-- rowid (where a rowid-keyed replacement could hide), as 0012 guards the advisory tables.
+CREATE TRIGGER IF NOT EXISTS assessment_impact_reject_replace
+BEFORE INSERT ON assessment_impact
+WHEN EXISTS (
+    SELECT 1 FROM assessment_impact WHERE id = NEW.id OR assessment_id = NEW.assessment_id
+)
+BEGIN
+  SELECT RAISE(ABORT, 'assessment_impact rows are append-only: one row per assessment');
+END;
+CREATE TRIGGER IF NOT EXISTS assessment_impact_reject_rowid_replace
+BEFORE INSERT ON assessment_impact
+WHEN NEW.rowid > 0 AND EXISTS (SELECT 1 FROM assessment_impact WHERE rowid = NEW.rowid)
+BEGIN
+  SELECT RAISE(ABORT, 'assessment_impact rows are append-only: a recorded rowid is never replaced');
+END;
+CREATE TRIGGER IF NOT EXISTS assessment_impact_reject_nonpositive_rowid
+AFTER INSERT ON assessment_impact
+WHEN NEW.rowid <= 0
+BEGIN
+  SELECT RAISE(ABORT, 'assessment_impact rows are append-only: no row at a nonpositive rowid');
+END;
 CREATE TRIGGER IF NOT EXISTS assessment_impact_reject_update
 BEFORE UPDATE ON assessment_impact BEGIN
   SELECT RAISE(ABORT, 'assessment_impact rows are append-only');
