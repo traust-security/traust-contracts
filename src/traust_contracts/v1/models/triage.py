@@ -150,6 +150,9 @@ class TriageFinding(ContractModel):
     component: str | None = None
     missing_fields: list[str] = Field(default_factory=list)
     challenged_vector: ChallengedVector | None = None
+    # the identity the verdict copies from traust-core's prepared item
+    fingerprint: str | None = None
+    fingerprint_algo: str | None = None
 
     @model_validator(mode="after")
     def _triage_evidence(self) -> TriageFinding:

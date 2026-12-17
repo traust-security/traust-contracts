@@ -11,6 +11,8 @@ import pytest
 from storage_samples import sample
 from test_contracts import _canonical_write_validator
 
+from traust_contracts.v1.models.triage import TriageFinding, TriageReport
+
 
 def _document(algo: Any) -> dict[str, Any]:
     document = json.loads(sample("triage")[0])
@@ -54,3 +56,16 @@ def test_a_verdict_names_a_path_or_an_advisory_keyed_identity(algo: str, canonic
 @pytest.mark.parametrize("canonical", [False, True])
 def test_anything_else_is_refused(algo: Any, canonical: bool) -> None:
     assert not _canonical_write_validator("triage", canonical=canonical).is_valid(_document(algo))
+
+
+@pytest.mark.parametrize("algo", ["v3", "exposure-v1"])
+@pytest.mark.parametrize("canonical", [False, True])
+def test_the_typed_triage_keeps_a_verdicts_identity_through_a_round_trip(
+    algo: str, canonical: bool
+) -> None:
+    document = _document(algo)
+    restored = TriageReport.from_dict(document).to_dict()
+    finding = restored["findings"][0]
+    assert (finding["fingerprint"], finding["fingerprint_algo"]) == ("e" * 64, algo)
+    _canonical_write_validator("triage", canonical=canonical).validate(restored)
+    assert TriageFinding.from_dict(document["findings"][0]).fingerprint_algo == algo
