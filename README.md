@@ -110,7 +110,9 @@ core's shipped defaults (today's rules); the strictest of those among the produc
 the repository is its floor (`default`, else shipped, for a repository in no product). A
 repository's own value may only tighten that floor: a looser one never takes effect (fail
 closed), and traust-core's preflight reports it, as it does an unregistered UUID. The first slice covers
-the false-positive auto-accept bar and the audit sample rate; a machine `not_affected` still
+the false-positive auto-accept bar, the audit sample rate and `validation_refutation.auto_accept`
+(shipped false: whether a validation run's false positive stands without a person, still subject
+to the audit sample); a machine `not_affected` still
 always waits for a person (the `decision` DDL keeps `auto_accept_tier` to `false_positive`).
 
 `compliance.docs_targets` binds registered product UUIDs to explicit official

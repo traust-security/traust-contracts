@@ -281,7 +281,7 @@
         "countersign": {
           "type": "object",
           "additionalProperties": false,
-          "description": "When a machine verdict stands without a person's countersign. Each level sets only the conditions it changes. A product's value for a condition is its own setting, else `default`, else traust-core's shipped default; the strictest of those among the products that include a repository is that repository's floor (`default`, else shipped, for a repository in no product). A repository's own policy may only tighten its floor: a looser value never takes effect, and preflight reports it. traust-core's shipped defaults are (two concurring false-positive votes and no dissent, clean citations, confidence of 8 or more, a low or informational claim, and one in ten auto-accepted refutations sampled for a person).",
+          "description": "When a machine verdict stands without a person's countersign. Each level sets only the conditions it changes. A product's value for a condition is its own setting, else `default`, else traust-core's shipped default; the strictest of those among the products that include a repository is that repository's floor (`default`, else shipped, for a repository in no product). A repository's own policy may only tighten its floor: a looser value never takes effect, and preflight reports it. traust-core's shipped defaults are (two concurring false-positive votes and no dissent, clean citations, confidence of 8 or more, a low or informational claim, one in ten auto-accepted refutations sampled for a person, and every validation-run refutation sent to a person).",
           "properties": {
             "default": {
               "$ref": "#/$defs/countersign_policy"
@@ -809,6 +809,16 @@
                   "$ref": "#/$defs/auto_accept_bar"
                 }
               ]
+            }
+          }
+        },
+        "validation_refutation": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "auto_accept": {
+              "type": "boolean",
+              "description": "Whether a machine refutation from a validation run (a false positive) stands without a person, subject to the audit sample (`audit_one_in`); false, the shipped default, sends every one to a person."
             }
           }
         },

@@ -235,8 +235,20 @@ REPOSITORY = "0b9e4d72-8a15-4f3c-b6e2-71c0d5a9e844"
             "products": {PRODUCT: {"false_positive": {"auto_accept": {"min_votes": 2}}}},
             "repositories": {REPOSITORY: {"audit_one_in": 20}},
         },
+        {
+            "default": {"validation_refutation": {"auto_accept": True}},
+            "repositories": {REPOSITORY: {"validation_refutation": {"auto_accept": False}}},
+        },
+        {"products": {PRODUCT: {"validation_refutation": {}}}},
     ],
-    ids=["empty", "audit-rate", "no-auto-accept", "levels"],
+    ids=[
+        "empty",
+        "audit-rate",
+        "no-auto-accept",
+        "levels",
+        "validation-refutations",
+        "validation-unset",
+    ],
 )
 def test_countersign_policies_are_selectable(countersign: dict) -> None:
     _validate({"review": {"valve_salt_env": "TRAUST_VALVE_SALT", "countersign": countersign}})
@@ -255,6 +267,10 @@ def test_countersign_policies_are_selectable(countersign: dict) -> None:
         {"default": {"false_positive": {"auto_accept": {"claimed_severities": ["minor"]}}}},
         {"default": {"not_affected": {"auto_accept": {}}}},
         {"tenants": {}},
+        {"default": {"validation_refutation": {"auto_accept": "yes"}}},
+        {"default": {"validation_refutation": {"auto_accept": {"min_votes": 2}}}},
+        {"default": {"validation_refutation": True}},
+        {"default": {"validation_refutation": {"audit_one_in": 1}}},
     ],
     ids=[
         "product-not-a-uuid",
@@ -267,6 +283,10 @@ def test_countersign_policies_are_selectable(countersign: dict) -> None:
         "unknown-severity",
         "unknown-verdict",
         "unknown-level",
+        "validation-auto-accept-not-a-bool",
+        "validation-takes-no-bar",
+        "validation-not-an-object",
+        "validation-unknown-key",
     ],
 )
 def test_countersign_policies_reject(countersign: dict) -> None:
