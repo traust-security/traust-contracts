@@ -209,6 +209,71 @@ def test_a_machine_committer_is_accepted(committer: str) -> None:
     _validate({"remediation": {"committer": committer}})
 
 
+PRODUCT = "6f1c2a8e-3b7d-4c55-9a10-2d4e8b7f0c31"
+REPOSITORY = "0b9e4d72-8a15-4f3c-b6e2-71c0d5a9e844"
+
+
+@pytest.mark.parametrize(
+    "countersign",
+    [
+        {},
+        {"default": {"audit_one_in": 5}},
+        {"default": {"false_positive": {"auto_accept": False}}},
+        {
+            "default": {
+                "false_positive": {
+                    "auto_accept": {
+                        "min_votes": 3,
+                        "min_confidence": 9,
+                        "claimed_severities": ["informational"],
+                        "require_clean_citations": True,
+                        "allow_dissent": False,
+                    }
+                },
+                "audit_one_in": 1,
+            },
+            "products": {PRODUCT: {"false_positive": {"auto_accept": {"min_votes": 2}}}},
+            "repositories": {REPOSITORY: {"audit_one_in": 20}},
+        },
+    ],
+    ids=["empty", "audit-rate", "no-auto-accept", "levels"],
+)
+def test_countersign_policies_are_selectable(countersign: dict) -> None:
+    _validate({"review": {"valve_salt_env": "TRAUST_VALVE_SALT", "countersign": countersign}})
+
+
+@pytest.mark.parametrize(
+    "countersign",
+    [
+        {"products": {"my-product": {}}},
+        {"repositories": {"https://example.invalid/repo": {}}},
+        {"default": {"audit_one_in": 0}},
+        {"default": {"false_positive": {"auto_accept": True}}},
+        {"default": {"false_positive": {"auto_accept": {"min_votes": 0}}}},
+        {"default": {"false_positive": {"auto_accept": {"min_confidence": 11}}}},
+        {"default": {"false_positive": {"auto_accept": {"claimed_severities": []}}}},
+        {"default": {"false_positive": {"auto_accept": {"claimed_severities": ["minor"]}}}},
+        {"default": {"not_affected": {"auto_accept": {}}}},
+        {"tenants": {}},
+    ],
+    ids=[
+        "product-not-a-uuid",
+        "repository-not-a-uuid",
+        "audit-rate-zero",
+        "auto-accept-true-is-not-a-bar",
+        "no-votes",
+        "confidence-off-scale",
+        "no-severities",
+        "unknown-severity",
+        "unknown-verdict",
+        "unknown-level",
+    ],
+)
+def test_countersign_policies_reject(countersign: dict) -> None:
+    with pytest.raises(jsonschema.ValidationError):
+        _validate({"review": {"countersign": countersign}})
+
+
 @pytest.mark.parametrize(
     "document",
     [

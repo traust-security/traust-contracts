@@ -103,6 +103,13 @@ profiles, feeds, rule packs) ships with traust and is checked against its
 two files.
 End-to-end architecture: `traust/docs/architecture.md` → *Configuration & context*.
 
+`review.countersign` sets when a machine verdict stands without a person's countersign, as a
+`default` and per registered product and repository UUID. traust-core resolves a repository's
+policy condition by condition: its own value, else the strictest value among the products that
+include it, else `default`, else core's shipped defaults (today's rules). The first slice covers
+the false-positive auto-accept bar and the audit sample rate; a machine `not_affected` still
+always waits for a person (the `decision` DDL keeps `auto_accept_tier` to `false_positive`).
+
 `compliance.docs_targets` binds registered product UUIDs to explicit official
 documentation slugs, versions and optional guide names. These are adopter facts,
 not values inferred from product labels. Omitted guides use the provider's actual
