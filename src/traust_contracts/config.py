@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -274,6 +275,25 @@ def _normalize_locations(home: Path, section: Locations) -> Locations:
     return section.model_copy(update=updates) if updates else section
 
 
+def _reject_non_finite(node: Any, path: tuple[str | int, ...] = ()) -> None:
+    """A ``jsonschema.ValidationError`` naming the key path of any NaN or infinity in a
+    traust.yaml. YAML spells them ``.nan`` / ``.inf``, and NaN compares neither below nor
+    above a schema bound, so ``minimum``/``maximum`` never catch it; no traust.yaml number
+    (timeouts, backoff, budgets, thresholds, confidence) means anything non-finite."""
+    if isinstance(node, float) and not math.isfinite(node):
+        where = ".".join(str(part) for part in path) or "<document>"
+        raise jsonschema.ValidationError(
+            f"{where}: {node!r} is not a finite number; traust.yaml takes no NaN or infinity",
+            path=path,
+        )
+    if isinstance(node, dict):
+        for key, value in node.items():
+            _reject_non_finite(value, (*path, key))
+    elif isinstance(node, list):
+        for index, value in enumerate(node):
+            _reject_non_finite(value, (*path, index))
+
+
 def _load_one(home: Path, entry: ConfigFile) -> Any | None:
     path = home / entry.name
     if not path.is_file():
@@ -283,6 +303,8 @@ def _load_one(home: Path, entry: ConfigFile) -> Any | None:
 
     raw = path.read_bytes()
     data = yaml.safe_load(raw.decode("utf-8")) if raw.strip() else {}
+    if entry.schema == "traust":
+        _reject_non_finite(data)
     schema = json.loads(config_schema_path(entry.schema).read_text(encoding="utf-8"))
     jsonschema.Draft202012Validator(schema).validate(data)
 

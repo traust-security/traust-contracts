@@ -281,7 +281,7 @@
         "countersign": {
           "type": "object",
           "additionalProperties": false,
-          "description": "When a machine verdict stands without a person's countersign. Each level sets only the conditions it changes; the rest come from the level below it. A repository's own policy wins, then the strictest value among the products that include it, then `default`, then traust-core's shipped defaults (two concurring false-positive votes and no dissent, clean citations, confidence of 8 or more, a low or informational claim, and one in ten auto-accepted refutations sampled for a person).",
+          "description": "When a machine verdict stands without a person's countersign. Each level sets only the conditions it changes. A product's value for a condition is its own setting, else `default`, else traust-core's shipped default; the strictest of those among the products that include a repository is that repository's floor (`default`, else shipped, for a repository in no product). A repository's own policy may only tighten its floor: a looser value never takes effect, and preflight reports it. traust-core's shipped defaults are (two concurring false-positive votes and no dissent, clean citations, confidence of 8 or more, a low or informational claim, and one in ten auto-accepted refutations sampled for a person).",
           "properties": {
             "default": {
               "$ref": "#/$defs/countersign_policy"
@@ -299,7 +299,7 @@
             },
             "repositories": {
               "type": "object",
-              "description": "Policies for registered repository UUIDs; a repository's own policy overrides its products'.",
+              "description": "Policies for registered repository UUIDs; a repository's own policy may only tighten the floor its products set.",
               "propertyNames": {
                 "format": "uuid",
                 "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"

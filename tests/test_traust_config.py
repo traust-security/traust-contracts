@@ -404,6 +404,50 @@ def test_a_malformed_traust_yaml_fails_the_audit(tmp_path: Path) -> None:
         config_completeness_audit(config_home=_home(tmp_path, {"locations": {"workspace": 5}}))
 
 
+COUNTERSIGN_BAR = """\
+review:
+  countersign:
+    default:
+      false_positive:
+        auto_accept:
+          min_confidence: {value}
+"""
+
+
+@pytest.mark.parametrize(
+    ("value", "path"),
+    [
+        (".nan", "review.countersign.default.false_positive.auto_accept.min_confidence"),
+        (".inf", "review.countersign.default.false_positive.auto_accept.min_confidence"),
+        ("-.inf", "review.countersign.default.false_positive.auto_accept.min_confidence"),
+    ],
+)
+def test_a_non_finite_number_in_traust_yaml_is_refused_by_its_path(
+    tmp_path: Path, value: str, path: str
+) -> None:
+    """NaN compares neither below nor above min_confidence's 0..10 bounds, so the schema alone
+    admits `.nan`; the loader refuses any non-finite number and names where it sits."""
+    home = _home(tmp_path, COUNTERSIGN_BAR.format(value=value))
+    _validate(yaml.safe_load(COUNTERSIGN_BAR.format(value=".nan")))  # the schema's own gap
+    with pytest.raises(jsonschema.ValidationError, match=f"^{path}: .* not a finite number"):
+        load_section("traust.yaml", config_home=home)
+    with pytest.raises(jsonschema.ValidationError, match="not a finite number"):
+        config_completeness_audit(config_home=home)
+
+
+def test_a_non_finite_number_in_a_list_is_refused_by_its_index(tmp_path: Path) -> None:
+    home = _home(tmp_path, "budgets:\n  - lane: diff-scan\n    monthly_usd: .inf\n")
+    with pytest.raises(jsonschema.ValidationError, match=r"^budgets\.0\.monthly_usd: "):
+        load_section("traust.yaml", config_home=home)
+
+
+def test_a_finite_min_confidence_loads(tmp_path: Path) -> None:
+    home = _home(tmp_path, COUNTERSIGN_BAR.format(value="7.5"))
+    section = load_section("traust.yaml", config_home=home)
+    assert section.source_sha
+    assert config_completeness_audit(config_home=home)[0] == []
+
+
 def test_retired_files_in_the_home_are_not_read(tmp_path: Path) -> None:
     home = _home(tmp_path, EXAMPLE)
     for name in ("corpus-config.yaml", "storage.yaml", "ledger.yaml", "locations.yaml"):

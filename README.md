@@ -105,8 +105,11 @@ End-to-end architecture: `traust/docs/architecture.md` → *Configuration & cont
 
 `review.countersign` sets when a machine verdict stands without a person's countersign, as a
 `default` and per registered product and repository UUID. traust-core resolves a repository's
-policy condition by condition: its own value, else the strictest value among the products that
-include it, else `default`, else core's shipped defaults (today's rules). The first slice covers
+policy condition by condition. Each product's value is its own setting, else `default`, else
+core's shipped defaults (today's rules); the strictest of those among the products that include
+the repository is its floor (`default`, else shipped, for a repository in no product). A
+repository's own value may only tighten that floor: a looser one never takes effect (fail
+closed), and traust-core's preflight reports it, as it does an unregistered UUID. The first slice covers
 the false-positive auto-accept bar and the audit sample rate; a machine `not_affected` still
 always waits for a person (the `decision` DDL keeps `auto_accept_tier` to `false_positive`).
 
