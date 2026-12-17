@@ -508,3 +508,21 @@ def test_a_plugin_for_an_unregistered_ecosystem_is_refused(ecosystem: str) -> No
     # core parses the plug-in's ecosystem as its closed Ecosystem enum; the schema refuses first
     with pytest.raises(jsonschema.ValidationError):
         _validate(_plugin(ecosystem))
+
+
+def test_a_self_referential_alias_is_a_validation_error_not_a_crash(tmp_path: Path) -> None:
+    home = _home(tmp_path, "junk: &junk {self: *junk}\n")
+    with pytest.raises(jsonschema.ValidationError, match="refers to itself"):
+        load_section("traust.yaml", config_home=home)
+
+
+def test_a_reused_alias_is_not_a_cycle(tmp_path: Path) -> None:
+    text = (
+        "review:\n"
+        "  countersign:\n"
+        "    default: &strict {audit_one_in: 2}\n"
+        "    products:\n"
+        "      6f1c2a8e-3b7d-4c55-9a10-2d4e8b7f0c31: *strict\n"
+        "      0b9e4d72-8a15-4f3c-b6e2-71c0d5a9e844: *strict\n"
+    )
+    assert load_section("traust.yaml", config_home=_home(tmp_path, text)) is not None
