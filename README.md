@@ -311,7 +311,11 @@ and `ecosystem` name the upstream it was copied from or stands in for.
   (`0015`) links a declared pin to the package a replace onto another module builds instead.
   It is a link, never a copied name or a flag: the fork's package, its source repository and
   that repository's upstream are reached through the rows that own them. A replaced pin is
-  never cleared on its declared version; an analysis of the copy decides.
+  never cleared on its declared version; an analysis of the copy decides. Empty means "not
+  replaced" only on rows recorded after `0015`; on older rows (dependency rows are never
+  updated) it means unknown, never defaulted (as an empty evidence level, CVSS D8a). Core's
+  manifest probe 5 marks scans from before it: their Go answers read `coverage_unknown` until
+  the regular scan pass rescans them.
 - **A replace onto a local path is not marked a fork.** Its target is code in the checkout. When
   that is the repository's own module (a monorepo's staging directories) there is no dependency
   to mark; a third-party module copied into the tree is vendored code by the definition above,
