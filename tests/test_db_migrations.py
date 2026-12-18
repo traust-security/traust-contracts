@@ -41,6 +41,7 @@ SHIPPED = [
     "0012_advisory_append_only",
     "0013_decision_rebaseline_move",
     "0014_assessment_impact",
+    "0015_dependency_replacement",
 ]
 # the next script after the shipped channel
 FUTURE = f"{len(SHIPPED) + 1:04d}_add_note"
@@ -496,6 +497,8 @@ def _names(dialect: str) -> dict[str, str]:
             "assessment": "assessment",
             "package": "package",
             "assessment_impact": "assessment_impact",
+            "sbom": "sbom",
+            "dependency": "dependency",
             "mark": "?",
             "true": "1",
             "false": "0",
@@ -508,6 +511,8 @@ def _names(dialect: str) -> dict[str, str]:
         "assessment": "traust.assessment",
         "package": "traust.package",
         "assessment_impact": "traust.assessment_impact",
+        "sbom": "traust.sbom",
+        "dependency": "traust.dependency",
         "mark": "%s",
         "true": "TRUE",
         "false": "FALSE",
@@ -829,6 +834,89 @@ def test_assessment_impact_holds_one_impact_assessments_facts_and_nothing_else(
     assert conn.execute(
         f"SELECT version, classification, evidence_level FROM {n['assessment_impact']}"
     ).fetchall() == [(None, "likely_affected", None)]
+
+
+def _sbom_with_packages(conn: Any, n: dict[str, str]) -> tuple[str, str, str]:
+    """One SBOM and two packages: the declared upstream and the fork a replace builds."""
+    conn.execute(f"INSERT INTO {n['sbom']} (digest) VALUES ('sha256:replace')")
+    [sbom] = conn.execute(f"SELECT id FROM {n['sbom']}").fetchone()
+    for name in ("golang.org/x/net", "example.test/net"):
+        mark = n["mark"]
+        conn.execute(f"INSERT INTO {n['package']} (ecosystem, name) VALUES ('go', {mark})", (name,))
+    [upstream] = conn.execute(
+        f"SELECT id FROM {n['package']} WHERE name = 'golang.org/x/net'"
+    ).fetchone()
+    [fork] = conn.execute(
+        f"SELECT id FROM {n['package']} WHERE name = 'example.test/net'"
+    ).fetchone()
+    return sbom, upstream, fork
+
+
+def _dependency_row(
+    conn: Any, n: dict[str, str], sbom: str, package: str, version: str, replacement: str | None
+) -> None:
+    mark = n["mark"]
+    conn.execute(
+        f"INSERT INTO {n['dependency']} (sbom_id, package_id, version, direct,"
+        f" replacement_package_id) VALUES ({mark}, {mark}, {mark}, {n['true']}, {mark})",
+        (sbom, package, version, replacement),
+    )
+
+
+def test_0015_links_a_replaced_pin_and_leaves_every_dependency_as_it_was(
+    store: tuple[Any, str, type[Exception]], tmp_path: Path
+) -> None:
+    """0015 on a store that already holds dependencies: every row survives, none names a
+    replacement, and a new pin may link the package a replace builds in its place."""
+    conn, dialect, _ = store
+    n = _names(dialect)
+    upgrades, script = _through(conn, dialect, tmp_path, "0015_dependency_replacement")
+    sbom, upstream, fork = _sbom_with_packages(conn, n)
+    mark = n["mark"]
+    conn.execute(
+        f"INSERT INTO {n['dependency']} (sbom_id, package_id, version, direct)"
+        f" VALUES ({mark}, {mark}, 'v0.28.0', {n['false']})",
+        (sbom, upstream),
+    )
+    before = conn.execute(f"SELECT * FROM {n['dependency']}").fetchall()
+
+    (upgrades / script.name).write_bytes(script.read_bytes())
+    applied = migrations.run_upgrades(conn, dialect, root=tmp_path)
+
+    assert [u.name for u in applied] == ["0015_dependency_replacement"]
+    after = conn.execute(f"SELECT * FROM {n['dependency']}").fetchall()
+    assert [row[:-1] for row in after] == before and [row[-1] for row in after] == [None]
+    _dependency_row(conn, n, sbom, upstream, "v0.29.0", fork)
+    assert (
+        conn.execute(
+            f"SELECT replacement_package_id FROM {n['dependency']} WHERE version = 'v0.29.0'"
+        ).fetchone()[0]
+        == fork
+    )
+
+
+def test_a_replacement_is_a_stored_other_package_set_once(
+    store: tuple[Any, str, type[Exception]],
+) -> None:
+    """Only a stored package, never the pin's own (a same-module replace moves a version);
+    append-only like every dependency row."""
+    conn, dialect, error = store
+    n = _names(dialect)
+    migrations.run_upgrades(conn, dialect)
+    sbom, upstream, fork = _sbom_with_packages(conn, n)
+    if dialect == "postgres":
+        import psycopg
+
+        guard_error: type[Exception] = psycopg.errors.ObjectNotInPrerequisiteState
+    else:
+        guard_error = sqlite3.IntegrityError
+    with pytest.raises(error):
+        _dependency_row(conn, n, sbom, upstream, "v0.29.0", "00000000-0000-4000-8000-000000000000")
+    with pytest.raises(error):
+        _dependency_row(conn, n, sbom, upstream, "v0.29.0", upstream)
+    _dependency_row(conn, n, sbom, upstream, "v0.29.0", fork)
+    with pytest.raises(guard_error):
+        conn.execute(f"UPDATE {n['dependency']} SET replacement_package_id = NULL")
 
 
 def test_the_per_advisory_reads_ride_one_index(store: tuple[Any, str, type[Exception]]) -> None:

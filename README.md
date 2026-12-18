@@ -307,6 +307,11 @@ and `ecosystem` name the upstream it was copied from or stands in for.
 - **A replace onto another module is a fork.** A Go `replace` whose target is another module
   path builds that module's code, not the upstream's: impact-analysis evidence names the target
   in `replaced_by`, and the finding is the fork's.
+- **A manifest records what builds in a replaced pin's place.** `dependency.replacement_package_id`
+  (`0015`) links a declared pin to the package a replace onto another module builds instead.
+  It is a link, never a copied name or a flag: the fork's package, its source repository and
+  that repository's upstream are reached through the rows that own them. A replaced pin is
+  never cleared on its declared version; an analysis of the copy decides.
 - **A replace onto a local path is not marked a fork.** Its target is code in the checkout. When
   that is the repository's own module (a monorepo's staging directories) there is no dependency
   to mark; a third-party module copied into the tree is vendored code by the definition above,
