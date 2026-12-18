@@ -104,14 +104,12 @@ two files.
 End-to-end architecture: `traust/docs/architecture.md` → *Configuration & context*.
 
 `review.countersign` sets when a machine verdict stands without a person's countersign, as a
-`default`, per registered product UUID and per registered repository URL (`https://host/owner/repo`
-as registered; on GitHub, owner and repository in any case). traust-core resolves a repository's
+`default` and per registered product and repository UUID. traust-core resolves a repository's
 policy condition by condition. Each product's value is its own setting, else `default`, else
 core's shipped defaults (today's rules); the strictest of those among the products that include
 the repository is its floor (`default`, else shipped, for a repository in no product). A
 repository's own value may only tighten that floor: a looser one never takes effect (fail
-closed), and traust-core's preflight reports it, as it does an unregistered product UUID or
-repository URL. The first slice covers
+closed), and traust-core's preflight reports it, as it does an unregistered UUID. The first slice covers
 the false-positive auto-accept bar, the audit sample rate and `validation_refutation.auto_accept`
 (shipped false: whether a validation run's false positive stands without a person, still subject
 to the audit sample); a machine `not_affected` still
