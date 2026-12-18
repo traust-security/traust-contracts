@@ -313,8 +313,26 @@ contracts*, below). The row's full `dependency.purl` stays in the artifact.
 
 `finding.dependency.fork` (report, vuln-findings, adapter-result and `not_affected` entries,
 which share the block) is `true` when the dependency is forked or vendored code kept in the
-repository, not an imported package: `module` and `ecosystem` name the upstream it was copied
-from. traust-core's finding identity includes it, its rebaseline ladder never moves a fork's
+repository, or another module the build uses in its place, not an imported package: `module`
+and `ecosystem` name the upstream it was copied from or stands in for.
+
+- **A replace onto another module is a fork.** A Go `replace` whose target is another module
+  path builds that module's code, not the upstream's: impact-analysis evidence names the target
+  in `replaced_by`, and the finding is the fork's.
+- **A manifest records what builds in a replaced pin's place.** `dependency.replacement_package_id`
+  (`0015`) links a declared pin to the package a replace onto another module builds instead.
+  It is a link, never a copied name or a flag: the fork's package, its source repository and
+  that repository's upstream are reached through the rows that own them. A replaced pin is
+  never cleared on its declared version; an analysis of the copy decides. Empty means "not
+  replaced" only on rows recorded after `0015`; on older rows (dependency rows are never
+  updated) it means unknown, never defaulted (as an empty evidence level, CVSS D8a). Core's
+  manifest probe 5 marks scans from before it: their Go answers read `coverage_unknown` until
+  the regular scan pass rescans them.
+- **A replace onto a local path is not marked a fork.** Its target is code in the checkout. When
+  that is the repository's own module (a monorepo's staging directories) there is no dependency
+  to mark; a third-party module copied into the tree is vendored code by the definition above,
+  but impact analysis does not yet tell the two apart, so `replaced_by` stays null and no fork is
+  filed. Scanners that read the code (govulncheck follows the replace) analyse the copy itself. traust-core's finding identity includes it, its rebaseline ladder never moves a fork's
 finding onto an import's, and its prepared triage items carry it. So a repository that forks a
 package and also imports it gets two findings for one advisory: the fork's fix is a change to
 the copy, the import's a version bump. A distribution and the fork marker need a package;
@@ -413,6 +431,49 @@ identity immutable. These are Core-owned invariants, not promises that independe
 foreign keys reject arbitrary SQL writes. The schema's one scope guard rejects
 repository-ref moves that invalidate existing links. Existing
 `(system, ref, finding_id)` identity remains unchanged.
+
+## An assessment kind's facts: `assessment_<kind>`
+
+`assessment` is the supertype of every run: who examined what, when, with what outcome. It
+carries no kind-specific column. A kind's structured facts, the ones a named read queries,
+live in that kind's own child table, `assessment_<kind>`. Everything else a kind produces
+stays in its artifact.
+
+- **One table per registered kind, never per read.** `<kind>` is an `assessment-kind`
+  value. A new fact of that kind is a column on its table (one value per assessment) or
+  stays in the artifact. It is never a second table (`assessment_impact_cvss`, an
+  `impact_summary` rollup).
+- **Producer facts only.** Each column is what the kind's producer states (its subject and
+  outcome), never a derivation (question 1).
+- **Shape.** `id` PK, `assessment_id` FK `UNIQUE` (one row per assessment), `created_at`,
+  append-only like its parent. Classifying columns spell their contracts enum as a CHECK,
+  pinned to the enum by a test.
+- **One writer.** The kind's door in core writes the row in its parent's transaction, so
+  every assessment of the kind has its row. That the parent is of the kind is that writer's
+  rule (question 5), not a trigger.
+- **History stays; current is a read.** A new run adds rows. Readers take a branch's
+  current head (`repository_ref` is one immutable row per repository, name and sha).
+
+`assessment_impact` (upgrade `0014_assessment_impact`) is the first: one row per impact
+assessment, which is one package pin of one advisory at one commit.
+
+| Column | Fact |
+|---|---|
+| `advisory_id` | the advisory examined (FK `advisory`). The per-advisory reads ride `idx_assessment_impact_advisory (advisory_id, assessment_id)` |
+| `package_id`, `version` | the pin classified (FK `package`). `version` NULL = unresolved, never guessed |
+| `classification` | `impact-classification` |
+| `evidence_level` | `dependency-evidence-level`. NULL = ungraded, never defaulted (CVSS D8a) |
+
+Additive only, so an unattended rollout applies it.
+
+## A finding's advisory match
+
+`finding.advisory_match` (`confirmed | probable`) is registered as `advisory-match`: an
+operational vocabulary (`schema_enforced: false`), loaded by name at core's intake, with
+historical stored values kept readable. It shares a value set with `external-ref-confidence`,
+a separate concept. The registry allows that for operational vocabularies, which are never
+matched to schema sites by value set. No DDL value list: the column already holds rows, and
+SQLite cannot gain a table constraint without a rebuild.
 
 ## Pack spec
 

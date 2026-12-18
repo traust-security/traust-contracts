@@ -366,3 +366,17 @@ def test_validator_cli_reports_later_files_after_a_structurally_invalid_document
     assert str(first) in result.stdout
     assert str(second) in result.stdout
     assert "Traceback" not in result.stderr
+
+
+def test_impact_evidence_keeps_every_field_the_schema_states() -> None:
+    """The model reads `extra="ignore"`, so a schema field it doesn't declare is silently
+    dropped (a fork's `replaced_by` was): its evidence fields match the schema's."""
+    from traust_contracts.v1.models.impact import RepoEvidence
+
+    schema = json.loads(
+        (Path(__file__).parents[1] / "artifacts_schema/v1/impact-analysis.schema.json").read_text()
+    )
+    evidence = schema["$defs"]["evidence"]["properties"]
+    assert set(evidence) <= set(RepoEvidence.model_fields)
+    kept = RepoEvidence.model_validate({"replaced_by": "example.test/fork v1.0.1"})
+    assert kept.replaced_by == "example.test/fork v1.0.1"

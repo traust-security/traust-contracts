@@ -52,7 +52,7 @@
             "string",
             "null"
           ],
-          "description": "How the finding matched its advisory, raw; null when none."
+          "description": "How the finding matched its advisory. Recorded matches come from the advisory-match registry (confirmed, probable); a historical stored value outside the registry is preserved as it was recorded; null when the finding names no advisory."
         },
         "fingerprint_algo": {
           "type": "string"

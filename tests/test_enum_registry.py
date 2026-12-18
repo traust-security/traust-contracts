@@ -115,6 +115,43 @@ def _synthetic() -> dict[str, dict]:
     return {f"{document['name']}.json": document for document in fixture["registry"]}
 
 
+def test_an_operational_vocabulary_may_share_a_value_set_with_a_schema_enforced_one():
+    """Operational vocabularies (schema_enforced: false) are loaded by name, never matched
+    to schema sites by their value set, so they may share one with an enforced file: the
+    same (confirmed, probable) classes both a layer-event external reference and a finding's
+    advisory match. Enforced files stay one vocabulary per value set."""
+    schemas = {"layer.schema.json": {"$defs": {"confidence": {"enum": ["confirmed", "probable"]}}}}
+    enforced = {
+        "name": "external_ref_confidence",
+        "source_schema": "layer.schema.json#/$defs/confidence",
+        "values": ["confirmed", "probable"],
+        "used_in_schemas": ["layer.schema.json"],
+    }
+    operational = {
+        "name": "advisory_match",
+        "source_schema": "",
+        "schema_enforced": False,
+        "values": ["confirmed", "probable"],
+        "used_in_schemas": [],
+    }
+    assert (
+        enum_registry.problems(
+            schemas,
+            {
+                "external-ref-confidence.json": enforced,
+                "advisory-match.json": operational,
+            },
+        )
+        == []
+    )
+    clash = dict(operational)
+    del clash["schema_enforced"]  # enforced files are matched by value set: still unique
+    found = enum_registry.problems(
+        schemas, {"external-ref-confidence.json": enforced, "advisory-match.json": clash}
+    )
+    assert any("same value set as" in problem for problem in found)
+
+
 def test_synthetic_registry_with_every_replacement_kind_passes():
     assert enum_registry.format_problems(_synthetic()) == []
 
