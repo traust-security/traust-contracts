@@ -264,6 +264,9 @@ itself when it records a report (`services/findings/identity.py`); when a report
 fingerprint, traust-core compares it with that identity and refuses the report on a
 mismatch. A consumer never stamps one. A `fingerprint_algo` never comes alone: a
 harness-versioned report, and every canonical write, refuses one without its `fingerprint`.
+A triage verdict copies its finding's identity from the item traust-core prepared, so its
+`fingerprint_algo` is one traust-core issues: a path recipe (`v1`, `v2`, `v3`) or an
+advisory-keyed one (`exposure-v1`).
 
 The fingerprint is an identity key (repository, locations, CWE, ...) that anyone holding
 those inputs can compute, so it says nothing about whether a report changed. traust-core's
