@@ -1,4 +1,4 @@
-"""A recorded hold (upgrade 0014_review_item_row): the report row a re-audit held for a
+"""A recorded hold (upgrade 0016_review_item_row): the report row a re-audit held for a
 rebaseline review instead of admitting it, recorded when the hold happens. An append-only child
 of review_item, one per document row; the writer (traust-core's intake) owns the document kind,
 retries and locking, so the store keeps its keys and its reject-mutation guards."""
@@ -20,7 +20,7 @@ from traust_contracts.v1.ops import sql as ops_sql
 from traust_contracts.v1.storage import sql as storage_sql
 
 MODULES = (storage_sql, ops_sql, ledger_sql)
-SCRIPT = "0014_review_item_row"
+SCRIPT = "0016_review_item_row"
 # a database of this run's own: never one another run (or test file) on the server uses
 DATABASE = f"traust_review_item_row_{uuid.uuid4().hex[:12]}"
 
@@ -133,7 +133,7 @@ def _insert(dialect: str) -> str:
 def test_an_existing_store_keeps_its_rows_and_records_no_hold(
     store: tuple[Any, str], tmp_path: Path
 ) -> None:
-    """0014 on a store that already holds a report and reviews changes no row and records no
+    """0016 on a store that already holds a report and reviews changes no row and records no
     hold: a hold from before the upgrade was never recorded, and core reads it as before."""
     conn, dialect = store
     shipped = {path.stem: path for path in migrations.upgrade_files(dialect)}
@@ -273,7 +273,7 @@ def test_a_hold_carries_its_keys_and_guards_only(store: tuple[Any, str]) -> None
     assert "review_item_id" in indexes
 
 
-def test_0014_is_additive_so_an_unattended_upgrade_applies_it() -> None:
+def test_0016_is_additive_so_an_unattended_upgrade_applies_it() -> None:
     for dialect in ("sqlite", "postgres"):
         [script] = [u for u in migrations.pending_upgrades(dialect, {}) if u.name == SCRIPT]
         assert script.destructive is None, dialect
@@ -327,7 +327,7 @@ def test_sqlite_a_reused_hold_id_is_refused_even_when_the_hold_repeats() -> None
 
 
 def test_the_hold_guards_carry_their_published_names(store: tuple[Any, str]) -> None:
-    """traust-core enrolls a store by the guard triggers it finds (its 0014 sentinel), so each
+    """traust-core enrolls a store by the guard triggers it finds (its 0016 sentinel), so each
     dialect's guards keep these names: on SQLite the id check (reject_conflict) and the
     held-position no-op (reject_replace) are separate triggers whose conditions never overlap,
     so their order doesn't matter."""

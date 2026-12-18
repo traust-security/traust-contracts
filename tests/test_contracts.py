@@ -179,9 +179,9 @@ class TestEnums:
     def test_stamped_event_validates(self):
         """An event carrying its identity stamp must validate.
 
-        $defs.event is additionalProperties: false, and the ledger write path
-        (events.attach_identity) stamps fingerprint/fingerprint_algo
-        onto every event it writes. Between 0.3.0 and 0.4.2 the schema did not
+        $defs.event is additionalProperties: false, and ledger events carry
+        fingerprint/fingerprint_algo, the finding identity traust-core computes.
+        Between 0.3.0 and 0.4.2 the schema did not
         declare either field, so every stamped layer file failed validation —
         49 files / 198 events in the test corpus before this was
         caught. Keep both fields declared.

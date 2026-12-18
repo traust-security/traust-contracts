@@ -4,7 +4,8 @@
 --
 -- Mutable table: current status is derived (decision view), never stored.
 -- kind classifies (vulnerability | weakness) and advisory_match classifies
--- (confirmed | probable, contracts to add) - both checked at intake. advisory_id is set exactly when advisory_match is.
+-- (confirmed | probable, the advisory-match registry) - both checked at intake.
+-- advisory_id is set exactly when advisory_match is.
 CREATE TABLE IF NOT EXISTS finding (
     id TEXT NOT NULL DEFAULT (uuid()),
     repository_id TEXT NOT NULL REFERENCES repository(id) ON DELETE RESTRICT,

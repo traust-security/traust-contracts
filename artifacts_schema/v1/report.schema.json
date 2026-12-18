@@ -346,7 +346,7 @@
           "properties": {
             "harness_version": {
               "type": "string",
-              "description": "Semver (+ optional -sha) of the producing harness release. Its presence marks the report as modern-producer output, which requires stamped finding identity (see the root allOf rule)."
+              "description": "Semver (+ optional -sha) of the producing harness release. Its presence marks the report as modern-producer output; it does not require finding fingerprints, since traust-core computes finding identity."
             },
             "contracts_version": {
               "type": "string",
@@ -987,12 +987,12 @@
         "fingerprint": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
-          "description": "Deterministic cross-scan identity: sha256(canonical repo URL | ';'-joined sorted set of lineless location paths | primary CWE). One implementation, the identity module fingerprint function; stamped by the finding-identity utility, never model-authored. Only the harness computes identity \u2014 a non-harness producer submits unstamped rather than inventing a value. Validation recomputes every stamp and compares (check_finding_identity), so a forged or drifted value is an error rather than a silent identity split. Secondary correlation key \u2014 the scan-scoped id stays the primary key, and a fingerprint is never the sole key of a disposition record."
+          "description": "Optional identity key, never an integrity check. traust-core computes every finding's identity itself when it records the report (services/findings/identity.py, ALGO_VERSION v3): sha256 over the canonical repository URL, the sorted set of lineless location anchors (a path, else an IaC resource) and the lowest-numbered CWE (with a policy finding's check id), plus a dependency finding's distribution or fork marker when set. Anyone holding those inputs can compute it, so it proves nothing about the report's bytes: the SHA-256 digest traust-core records when it publishes the report, and checks on every read, is what guards a report against change. No producer has to state a fingerprint. When a report states one, traust-core compares it with the identity it computes and refuses the report on a mismatch. Never model-authored. Secondary correlation key: the scan-scoped id stays the primary key, and a fingerprint is never the sole key of a disposition record."
         },
         "fingerprint_algo": {
           "type": "string",
           "pattern": "^v\\d+$",
-          "description": "Algorithm version of `fingerprint` (the identity module ALGO_VERSION). Mirrors layer.schema.json's event field of the same name, and for the same reason: stamps outlive recipes, so matching fingerprints across an epoch boundary means comparing this field too. Absent on findings stamped before 2026-09-18 -- those predate the field rather than declaring an unknown version, and were separable only because exactly two recipes existed to try."
+          "description": "Algorithm version of `fingerprint` (traust-core's identity recipe ALGO_VERSION). Mirrors layer.schema.json's event field of the same name, and for the same reason: stamps outlive recipes, so matching fingerprints across an epoch boundary means comparing this field too. Absent on findings stamped before 2026-09-18 -- those predate the field rather than declaring an unknown version, and were separable only because exactly two recipes existed to try."
         },
         "effective_severity": {
           "type": "string",
@@ -1692,7 +1692,7 @@
     },
     "peach_isolation_review": {
       "description": "PEACH tenant-isolation review. Records multi-tenancy applicability and, when applicable, one entry per customer-facing interface with its complexity, sharing model, boundary type, and P.E.A.C.H. hardening gaps.",
-      "$comment": "Required top-level section for harness >= 0.15.0 (validator-enforced, mirroring the canonical-ID gate): emit {applicable: false, rationale: <why>} for single-tenant components.",
+      "$comment": "Required top-level section for code and container audits from harness >= 0.15.0 (validator-enforced, mirroring the canonical-ID gate): emit {applicable: false, rationale: <why>} for single-tenant components. A packaging repository is no tenant boundary, so an rpm-profile report omits it (metadata.audit_profile rpm).",
       "type": "object",
       "required": [
         "applicable"
@@ -1815,6 +1815,8 @@
       "description": "Priority labels in numeric order; no urgency or deadline mapping is defined. P0-P4 are accepted uppercase spellings of p0-p4 (enums/v1/roadmap-priority.json): readers normalise them and writers store lowercase."
     },
     "canonical_finding": {
+      "$comment": "A new write's fingerprint_algo names the recipe of its fingerprint, so it never comes alone.",
+      "dependentRequired": { "fingerprint_algo": ["fingerprint"] },
       "allOf": [
         { "$ref": "#/$defs/finding" },
         {
@@ -1866,34 +1868,20 @@
   },
   "allOf": [
     {
-      "$comment": "Identity is minted by the producing harness, never by a consumer. Any report that declares metadata.additional.harness_version MUST carry a fingerprint on every finding, so downstream consumers read stamped identity instead of recomputing it (divergent recomputation orphans ledger history). Legacy artifacts predating version stamping are exempt by having no harness_version.",
+      "$comment": "A harness-versioned report's fingerprint_algo names the recipe of its fingerprint, so it never comes alone. A fingerprint itself is optional: traust-core computes finding identity. Reports without harness_version (historical) are unaffected.",
       "if": {
-        "required": [
-          "metadata"
-        ],
+        "required": ["metadata"],
         "properties": {
           "metadata": {
-            "required": [
-              "additional"
-            ],
-            "properties": {
-              "additional": {
-                "required": [
-                  "harness_version"
-                ]
-              }
-            }
+            "required": ["additional"],
+            "properties": { "additional": { "required": ["harness_version"] } }
           }
         }
       },
       "then": {
         "properties": {
           "findings": {
-            "items": {
-              "required": [
-                "fingerprint"
-              ]
-            }
+            "items": { "dependentRequired": { "fingerprint_algo": ["fingerprint"] } }
           }
         }
       }

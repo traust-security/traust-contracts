@@ -10,6 +10,26 @@ relational contract for the one-owner data model).
 Placement first — where each kind of thing lives, and the delete test — is
 [AGENTS.md](AGENTS.md); the questions below gate the change itself.
 
+**Question zero — is the change needed at all?** The six questions below gate
+a change that is already designed. Before designing one:
+
+- **The model usually already has the fact.** This repo's own DDL comments
+  state intent and mark planned vocabularies ("contracts to add") — read the
+  schema files for the table you'd touch and its neighbours before proposing
+  anything. Placement guidance is in [AGENTS.md](AGENTS.md) ("Data-model
+  changes"), which also asks you to list the existing tables, columns and
+  artifact fields you checked for the same concept.
+- **The live schema is ground truth.** Query `information_schema` /
+  `pg_indexes` before claiming something is absent — partial indexes and
+  CHECK constraints hide from truncated `\d` output, and row data settles
+  semantics prose cannot. Never infer mutability from an `updated_at`
+  column.
+- **Derivations stay in readers.** If a reading service could recompute it
+  from stored rows without re-parsing documents, no column, no table. A
+  producer emits it? That's the only thing that lands here.
+- When in doubt, ask the owner — an invented structure that later comes off
+  costs more review than a question.
+
 
 Six questions gate every change to this repo's schemas, enums and DDL. If a
 change can't answer all six, it isn't ready — reviewers will ask, so answer
@@ -82,6 +102,18 @@ profiles, feeds, rule packs) ships with traust and is checked against its
 `config/v1` schema where it is read. `config_completeness_audit()` checks the
 two files.
 End-to-end architecture: `traust/docs/architecture.md` → *Configuration & context*.
+
+`review.countersign` sets when a machine verdict stands without a person's countersign, as a
+`default` and per registered product and repository UUID. traust-core resolves a repository's
+policy condition by condition. Each product's value is its own setting, else `default`, else
+core's shipped defaults (today's rules); the strictest of those among the products that include
+the repository is its floor (`default`, else shipped, for a repository in no product). A
+repository's own value may only tighten that floor: a looser one never takes effect (fail
+closed), and traust-core's preflight reports it, as it does an unregistered UUID. The first slice covers
+the false-positive auto-accept bar, the audit sample rate and `validation_refutation.auto_accept`
+(shipped false: whether a validation run's false positive stands without a person, still subject
+to the audit sample); a machine `not_affected` still
+always waits for a person (the `decision` DDL keeps `auto_accept_tier` to `false_positive`).
 
 `compliance.docs_targets` binds registered product UUIDs to explicit official
 documentation slugs, versions and optional guide names. These are adopter facts,
@@ -224,6 +256,24 @@ row's creation time cannot order competing namings: a re-import of a previously
 recorded head must still win over an earlier observation. A line already flagged
 before it was named keeps an unknown naming time until the line is named again.
 
+## A finding's fingerprint is an identity key, not an integrity check
+
+A report's `findings[].fingerprint` is optional, with or without
+`metadata.additional.harness_version`. traust-core computes every finding's identity
+itself when it records a report (`services/findings/identity.py`); when a report states a
+fingerprint, traust-core compares it with that identity and refuses the report on a
+mismatch. A consumer never stamps one. A `fingerprint_algo` never comes alone: a
+harness-versioned report, and every canonical write, refuses one without its `fingerprint`.
+A triage verdict copies its finding's identity from the item traust-core prepared, so its
+`fingerprint_algo` is one traust-core issues: a path recipe (`v1`, `v2`, `v3`) or an
+advisory-keyed one (`exposure-v1`).
+
+The fingerprint is an identity key (repository, locations, CWE, ...) that anyone holding
+those inputs can compute, so it says nothing about whether a report changed. traust-core's
+SHA-256 digest of the report bytes is what guards a report against change: it is recorded
+when the report is published (`ArtifactPublisher`), checked on every read (`stored_bytes`,
+`verify()`, `attach()`), and consumers re-check it on the bytes they read.
+
 ## Algorithm-free finding identity
 
 Exact finding reads that omit `fingerprint_algo` use the schema-owned
@@ -263,8 +313,26 @@ contracts*, below). The row's full `dependency.purl` stays in the artifact.
 
 `finding.dependency.fork` (report, vuln-findings, adapter-result and `not_affected` entries,
 which share the block) is `true` when the dependency is forked or vendored code kept in the
-repository, not an imported package: `module` and `ecosystem` name the upstream it was copied
-from. traust-core's finding identity includes it, its rebaseline ladder never moves a fork's
+repository, or another module the build uses in its place, not an imported package: `module`
+and `ecosystem` name the upstream it was copied from or stands in for.
+
+- **A replace onto another module is a fork.** A Go `replace` whose target is another module
+  path builds that module's code, not the upstream's: impact-analysis evidence names the target
+  in `replaced_by`, and the finding is the fork's.
+- **A manifest records what builds in a replaced pin's place.** `dependency.replacement_package_id`
+  (`0015`) links a declared pin to the package a replace onto another module builds instead.
+  It is a link, never a copied name or a flag: the fork's package, its source repository and
+  that repository's upstream are reached through the rows that own them. A replaced pin is
+  never cleared on its declared version; an analysis of the copy decides. Empty means "not
+  replaced" only on rows recorded after `0015`; on older rows (dependency rows are never
+  updated) it means unknown, never defaulted (as an empty evidence level, CVSS D8a). Core's
+  manifest probe 5 marks scans from before it: their Go answers read `coverage_unknown` until
+  the regular scan pass rescans them.
+- **A replace onto a local path is not marked a fork.** Its target is code in the checkout. When
+  that is the repository's own module (a monorepo's staging directories) there is no dependency
+  to mark; a third-party module copied into the tree is vendored code by the definition above,
+  but impact analysis does not yet tell the two apart, so `replaced_by` stays null and no fork is
+  filed. Scanners that read the code (govulncheck follows the replace) analyse the copy itself. traust-core's finding identity includes it, its rebaseline ladder never moves a fork's
 finding onto an import's, and its prepared triage items carry it. So a repository that forks a
 package and also imports it gets two findings for one advisory: the fork's fix is a change to
 the copy, the import's a version bump. A distribution and the fork marker need a package;
@@ -356,7 +424,7 @@ fingerprint then finds its finding by an exact lookup of the current fingerprint
 
 When a re-audit's report row reports a recorded finding under another identity, traust-core's
 intake holds the row for that finding's `rebaseline_mapping` review instead of admitting it.
-Upgrade `0014_review_item_row` records the hold when it happens: `review_item_row`, a child of
+Upgrade `0016_review_item_row` records the hold when it happens: `review_item_row`, a child of
 `review_item` naming the held document (`artifact_id`, a report or vuln-findings document) and
 the row's position in its `findings` array (`ordinal`, from 0), one per row (`UNIQUE
 (artifact_id, ordinal)`). Settling the review reads back exactly the rows it held (D31, owner
@@ -387,6 +455,49 @@ identity immutable. These are Core-owned invariants, not promises that independe
 foreign keys reject arbitrary SQL writes. The schema's one scope guard rejects
 repository-ref moves that invalidate existing links. Existing
 `(system, ref, finding_id)` identity remains unchanged.
+
+## An assessment kind's facts: `assessment_<kind>`
+
+`assessment` is the supertype of every run: who examined what, when, with what outcome. It
+carries no kind-specific column. A kind's structured facts, the ones a named read queries,
+live in that kind's own child table, `assessment_<kind>`. Everything else a kind produces
+stays in its artifact.
+
+- **One table per registered kind, never per read.** `<kind>` is an `assessment-kind`
+  value. A new fact of that kind is a column on its table (one value per assessment) or
+  stays in the artifact. It is never a second table (`assessment_impact_cvss`, an
+  `impact_summary` rollup).
+- **Producer facts only.** Each column is what the kind's producer states (its subject and
+  outcome), never a derivation (question 1).
+- **Shape.** `id` PK, `assessment_id` FK `UNIQUE` (one row per assessment), `created_at`,
+  append-only like its parent. Classifying columns spell their contracts enum as a CHECK,
+  pinned to the enum by a test.
+- **One writer.** The kind's door in core writes the row in its parent's transaction, so
+  every assessment of the kind has its row. That the parent is of the kind is that writer's
+  rule (question 5), not a trigger.
+- **History stays; current is a read.** A new run adds rows. Readers take a branch's
+  current head (`repository_ref` is one immutable row per repository, name and sha).
+
+`assessment_impact` (upgrade `0014_assessment_impact`) is the first: one row per impact
+assessment, which is one package pin of one advisory at one commit.
+
+| Column | Fact |
+|---|---|
+| `advisory_id` | the advisory examined (FK `advisory`). The per-advisory reads ride `idx_assessment_impact_advisory (advisory_id, assessment_id)` |
+| `package_id`, `version` | the pin classified (FK `package`). `version` NULL = unresolved, never guessed |
+| `classification` | `impact-classification` |
+| `evidence_level` | `dependency-evidence-level`. NULL = ungraded, never defaulted (CVSS D8a) |
+
+Additive only, so an unattended rollout applies it.
+
+## A finding's advisory match
+
+`finding.advisory_match` (`confirmed | probable`) is registered as `advisory-match`: an
+operational vocabulary (`schema_enforced: false`), loaded by name at core's intake, with
+historical stored values kept readable. It shares a value set with `external-ref-confidence`,
+a separate concept. The registry allows that for operational vocabularies, which are never
+matched to schema sites by value set. No DDL value list: the column already holds rows, and
+SQLite cannot gain a table constraint without a rebuild.
 
 ## Pack spec
 

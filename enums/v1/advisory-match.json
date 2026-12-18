@@ -1,0 +1,19 @@
+{
+  "name": "advisory_match",
+  "source_schema": "",
+  "schema_enforced": false,
+  "description": "Finding.advisory_match: how a scanner-matched advisory was bound to the finding. Checked at intake, never a database constraint: historical stored values remain readable.",
+  "values": [
+    "confirmed",
+    "probable"
+  ],
+  "definitions": {
+    "confirmed": "The advisory is the finding's: the report matched it to the finding's dependency, package or image.",
+    "probable": "The advisory probably matches: the binding rests on weaker evidence and awaits confirmation."
+  },
+  "standard": {
+    "none": "Project-defined vocabulary owned by the existing data model."
+  },
+  "note": "Live DDL consumer: traust.finding.advisory_match. This is not a JSON Schema enum site; core's intake checks new writes against this file. The value set is shared with external_ref_confidence, a separate concept: that one scores layer-event external references, this one classifies a finding's advisory match.",
+  "used_in_schemas": []
+}

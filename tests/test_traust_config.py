@@ -209,10 +209,96 @@ def test_a_machine_committer_is_accepted(committer: str) -> None:
     _validate({"remediation": {"committer": committer}})
 
 
+PRODUCT = "6f1c2a8e-3b7d-4c55-9a10-2d4e8b7f0c31"
+REPOSITORY = "0b9e4d72-8a15-4f3c-b6e2-71c0d5a9e844"
+
+
+@pytest.mark.parametrize(
+    "countersign",
+    [
+        {},
+        {"default": {"audit_one_in": 5}},
+        {"default": {"false_positive": {"auto_accept": False}}},
+        {
+            "default": {
+                "false_positive": {
+                    "auto_accept": {
+                        "min_votes": 3,
+                        "min_confidence": 9,
+                        "claimed_severities": ["informational"],
+                        "require_clean_citations": True,
+                        "allow_dissent": False,
+                    }
+                },
+                "audit_one_in": 1,
+            },
+            "products": {PRODUCT: {"false_positive": {"auto_accept": {"min_votes": 2}}}},
+            "repositories": {REPOSITORY: {"audit_one_in": 20}},
+        },
+        {
+            "default": {"validation_refutation": {"auto_accept": True}},
+            "repositories": {REPOSITORY: {"validation_refutation": {"auto_accept": False}}},
+        },
+        {"products": {PRODUCT: {"validation_refutation": {}}}},
+    ],
+    ids=[
+        "empty",
+        "audit-rate",
+        "no-auto-accept",
+        "levels",
+        "validation-refutations",
+        "validation-unset",
+    ],
+)
+def test_countersign_policies_are_selectable(countersign: dict) -> None:
+    _validate({"review": {"valve_salt_env": "TRAUST_VALVE_SALT", "countersign": countersign}})
+
+
+@pytest.mark.parametrize(
+    "countersign",
+    [
+        {"products": {"my-product": {}}},
+        {"repositories": {"https://example.invalid/repo": {}}},
+        {"default": {"audit_one_in": 0}},
+        {"default": {"false_positive": {"auto_accept": True}}},
+        {"default": {"false_positive": {"auto_accept": {"min_votes": 0}}}},
+        {"default": {"false_positive": {"auto_accept": {"min_confidence": 11}}}},
+        {"default": {"false_positive": {"auto_accept": {"claimed_severities": []}}}},
+        {"default": {"false_positive": {"auto_accept": {"claimed_severities": ["minor"]}}}},
+        {"default": {"not_affected": {"auto_accept": {}}}},
+        {"tenants": {}},
+        {"default": {"validation_refutation": {"auto_accept": "yes"}}},
+        {"default": {"validation_refutation": {"auto_accept": {"min_votes": 2}}}},
+        {"default": {"validation_refutation": True}},
+        {"default": {"validation_refutation": {"audit_one_in": 1}}},
+    ],
+    ids=[
+        "product-not-a-uuid",
+        "repository-not-a-uuid",
+        "audit-rate-zero",
+        "auto-accept-true-is-not-a-bar",
+        "no-votes",
+        "confidence-off-scale",
+        "no-severities",
+        "unknown-severity",
+        "unknown-verdict",
+        "unknown-level",
+        "validation-auto-accept-not-a-bool",
+        "validation-takes-no-bar",
+        "validation-not-an-object",
+        "validation-unknown-key",
+    ],
+)
+def test_countersign_policies_reject(countersign: dict) -> None:
+    with pytest.raises(jsonschema.ValidationError):
+        _validate({"review": {"countersign": countersign}})
+
+
 @pytest.mark.parametrize(
     "document",
     [
         {"storage": {"dsn": "sqlite://"}},
+        {"impact": {"analyzers": ["govulncheck"]}},
         {"database": {"password": "secret"}},
         {"forge_tokens": {"github.com": "ghp_not-an-env-name!"}},
         {"forge_tokens": {"github.com": 5}},
@@ -240,6 +326,7 @@ def test_a_machine_committer_is_accepted(committer: str) -> None:
     ],
     ids=[
         "retired-section",
+        "retired-impact-section",
         "inline-secret",
         "token-not-env-name",
         "token-not-string",
@@ -339,6 +426,50 @@ def test_a_malformed_traust_yaml_fails_the_audit(tmp_path: Path) -> None:
         config_completeness_audit(config_home=_home(tmp_path, {"locations": {"workspace": 5}}))
 
 
+COUNTERSIGN_BAR = """\
+review:
+  countersign:
+    default:
+      false_positive:
+        auto_accept:
+          min_confidence: {value}
+"""
+
+
+@pytest.mark.parametrize(
+    ("value", "path"),
+    [
+        (".nan", "review.countersign.default.false_positive.auto_accept.min_confidence"),
+        (".inf", "review.countersign.default.false_positive.auto_accept.min_confidence"),
+        ("-.inf", "review.countersign.default.false_positive.auto_accept.min_confidence"),
+    ],
+)
+def test_a_non_finite_number_in_traust_yaml_is_refused_by_its_path(
+    tmp_path: Path, value: str, path: str
+) -> None:
+    """NaN compares neither below nor above min_confidence's 0..10 bounds, so the schema alone
+    admits `.nan`; the loader refuses any non-finite number and names where it sits."""
+    home = _home(tmp_path, COUNTERSIGN_BAR.format(value=value))
+    _validate(yaml.safe_load(COUNTERSIGN_BAR.format(value=".nan")))  # the schema's own gap
+    with pytest.raises(jsonschema.ValidationError, match=f"^{path}: .* not a finite number"):
+        load_section("traust.yaml", config_home=home)
+    with pytest.raises(jsonschema.ValidationError, match="not a finite number"):
+        config_completeness_audit(config_home=home)
+
+
+def test_a_non_finite_number_in_a_list_is_refused_by_its_index(tmp_path: Path) -> None:
+    home = _home(tmp_path, "budgets:\n  - lane: diff-scan\n    monthly_usd: .inf\n")
+    with pytest.raises(jsonschema.ValidationError, match=r"^budgets\.0\.monthly_usd: "):
+        load_section("traust.yaml", config_home=home)
+
+
+def test_a_finite_min_confidence_loads(tmp_path: Path) -> None:
+    home = _home(tmp_path, COUNTERSIGN_BAR.format(value="7.5"))
+    section = load_section("traust.yaml", config_home=home)
+    assert section.source_sha
+    assert config_completeness_audit(config_home=home)[0] == []
+
+
 def test_retired_files_in_the_home_are_not_read(tmp_path: Path) -> None:
     home = _home(tmp_path, EXAMPLE)
     for name in ("corpus-config.yaml", "storage.yaml", "ledger.yaml", "locations.yaml"):
@@ -350,32 +481,19 @@ def test_retired_files_in_the_home_are_not_read(tmp_path: Path) -> None:
         load_section("traust", config_home=tmp_path / "nowhere", required=True)
 
 
-def _plugin(ecosystem: str) -> dict:
-    return {
-        "impact": {
-            "plugins": [
-                {
-                    "name": "reach",
-                    "ecosystem": ecosystem,
-                    "level": "manifest",
-                    "tier": "manifest_scan",
-                    "run": ["reach-check"],
-                }
-            ]
-        }
-    }
+def test_a_self_referential_alias_is_a_validation_error_not_a_crash(tmp_path: Path) -> None:
+    home = _home(tmp_path, "junk: &junk {self: *junk}\n")
+    with pytest.raises(jsonschema.ValidationError, match="refers to itself"):
+        load_section("traust.yaml", config_home=home)
 
 
-@pytest.mark.parametrize(
-    "ecosystem",
-    json.loads((Path(__file__).parents[1] / "enums/v1/ecosystem.json").read_text())["values"],
-)
-def test_a_plugin_answers_for_a_registered_ecosystem(ecosystem: str) -> None:
-    _validate(_plugin(ecosystem))
-
-
-@pytest.mark.parametrize("ecosystem", ["golang", "PyPI", "conda", ""])
-def test_a_plugin_for_an_unregistered_ecosystem_is_refused(ecosystem: str) -> None:
-    # core parses the plug-in's ecosystem as its closed Ecosystem enum; the schema refuses first
-    with pytest.raises(jsonschema.ValidationError):
-        _validate(_plugin(ecosystem))
+def test_a_reused_alias_is_not_a_cycle(tmp_path: Path) -> None:
+    text = (
+        "review:\n"
+        "  countersign:\n"
+        "    default: &strict {audit_one_in: 2}\n"
+        "    products:\n"
+        "      6f1c2a8e-3b7d-4c55-9a10-2d4e8b7f0c31: *strict\n"
+        "      0b9e4d72-8a15-4f3c-b6e2-71c0d5a9e844: *strict\n"
+    )
+    assert load_section("traust.yaml", config_home=_home(tmp_path, text)) is not None
