@@ -301,8 +301,17 @@ contracts*, below). The row's full `dependency.purl` stays in the artifact.
 
 `finding.dependency.fork` (report, vuln-findings, adapter-result and `not_affected` entries,
 which share the block) is `true` when the dependency is forked or vendored code kept in the
-repository, not an imported package: `module` and `ecosystem` name the upstream it was copied
-from. traust-core's finding identity includes it, its rebaseline ladder never moves a fork's
+repository, or another module the build uses in its place, not an imported package: `module`
+and `ecosystem` name the upstream it was copied from or stands in for.
+
+- **A replace onto another module is a fork.** A Go `replace` whose target is another module
+  path builds that module's code, not the upstream's: impact-analysis evidence names the target
+  in `replaced_by`, and the finding is the fork's.
+- **A replace onto a local path is not marked a fork.** Its target is code in the checkout. When
+  that is the repository's own module (a monorepo's staging directories) there is no dependency
+  to mark; a third-party module copied into the tree is vendored code by the definition above,
+  but impact analysis does not yet tell the two apart, so `replaced_by` stays null and no fork is
+  filed. Scanners that read the code (govulncheck follows the replace) analyse the copy itself. traust-core's finding identity includes it, its rebaseline ladder never moves a fork's
 finding onto an import's, and its prepared triage items carry it. So a repository that forks a
 package and also imports it gets two findings for one advisory: the fork's fix is a change to
 the copy, the import's a version bump. A distribution and the fork marker need a package;
