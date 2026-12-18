@@ -439,10 +439,14 @@ like a held row once "held" is derived from the current state.
 - **The writer owns the rest.** traust-core's intake, the sole writer, records holds only for a
   report or vuln-findings document of the holding audit and a rebaseline review, and records a
   retry once (`ON CONFLICT DO NOTHING`, then compares) at its own isolation level.
-- **Older holds.** A hold from before the upgrade was never recorded; nothing is backfilled. So
-  a review with no recorded hold isn't proof it held nothing: a review still pending across the
-  upgrade settles from its holds as traust-core derived them before (traust-core#592), and only
-  holds recorded from the upgrade on are read back as recorded.
+- **Older holds and the cut.** A hold made before traust-core starts recording them was never
+  recorded, and nothing is backfilled, so a review with no recorded hold isn't proof it held
+  nothing. The cut is traust-core's own marker, written when its intake starts recording holds,
+  not this upgrade's `db_upgrade.applied_at`: a Core that carries this schema without writing
+  holds would otherwise misdate it. A review opened before the cut (a pending review is reused,
+  so it can hold rows on both sides) settles from its recorded holds plus the holds derived from
+  its audits recorded before the cut. Settlement never reads recorded holds as the only source
+  without that marker.
 
 ## Attempt-scoped external references
 
