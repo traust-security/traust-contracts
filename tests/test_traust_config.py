@@ -210,7 +210,8 @@ def test_a_machine_committer_is_accepted(committer: str) -> None:
 
 
 PRODUCT = "6f1c2a8e-3b7d-4c55-9a10-2d4e8b7f0c31"
-REPOSITORY = "0b9e4d72-8a15-4f3c-b6e2-71c0d5a9e844"
+REPOSITORY = "https://github.com/example-org/example-repo"
+REPOSITORY_UUID = "0b9e4d72-8a15-4f3c-b6e2-71c0d5a9e844"
 
 
 @pytest.mark.parametrize(
@@ -240,6 +241,12 @@ REPOSITORY = "0b9e4d72-8a15-4f3c-b6e2-71c0d5a9e844"
             "repositories": {REPOSITORY: {"validation_refutation": {"auto_accept": False}}},
         },
         {"products": {PRODUCT: {"validation_refutation": {}}}},
+        {
+            "repositories": {
+                "https://gitlab.example.invalid/group/subgroup/repo": {},
+                "https://github.com/Example-Org/Repo.js": {"audit_one_in": 1},
+            }
+        },
     ],
     ids=[
         "empty",
@@ -248,6 +255,7 @@ REPOSITORY = "0b9e4d72-8a15-4f3c-b6e2-71c0d5a9e844"
         "levels",
         "validation-refutations",
         "validation-unset",
+        "repository-urls",
     ],
 )
 def test_countersign_policies_are_selectable(countersign: dict) -> None:
@@ -259,6 +267,15 @@ def test_countersign_policies_are_selectable(countersign: dict) -> None:
     [
         {"products": {"my-product": {}}},
         {"repositories": {"https://example.invalid/repo": {}}},
+        {"repositories": {REPOSITORY_UUID: {}}},
+        {"repositories": {"http://github.com/example-org/example-repo": {}}},
+        {"repositories": {"ssh://git@github.com/example-org/example-repo": {}}},
+        {"repositories": {"github.com/example-org/example-repo": {}}},
+        {"repositories": {"https://token@github.com/example-org/example-repo": {}}},
+        {"repositories": {"https://github.com:8443/example-org/example-repo": {}}},
+        {"repositories": {"https://github.com/example-org/example-repo/": {}}},
+        {"repositories": {"https://github.com/example-org/example-repo?ref=main": {}}},
+        {"repositories": {"https://github.com/../example-repo": {}}},
         {"default": {"audit_one_in": 0}},
         {"default": {"false_positive": {"auto_accept": True}}},
         {"default": {"false_positive": {"auto_accept": {"min_votes": 0}}}},
@@ -274,7 +291,16 @@ def test_countersign_policies_are_selectable(countersign: dict) -> None:
     ],
     ids=[
         "product-not-a-uuid",
-        "repository-not-a-uuid",
+        "repository-without-an-owner",
+        "repository-uuid",
+        "repository-http",
+        "repository-ssh",
+        "repository-no-scheme",
+        "repository-credentials",
+        "repository-port",
+        "repository-trailing-slash",
+        "repository-query",
+        "repository-dot-segment",
         "audit-rate-zero",
         "auto-accept-true-is-not-a-bar",
         "no-votes",
