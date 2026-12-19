@@ -377,6 +377,30 @@ none); the upgrade refuses a SQLite store that already holds one. Enrolling a st
 from before the channel follows [db/v1/migrations](db/v1/migrations/README.md), so the guards
 are created, never presumed.
 
+## The newest advisory and package link
+
+Upgrade `0016_advisory_created_index` indexes `created_at` on `advisory`
+(`idx_advisory_created`) and `advisory_package` (`idx_advisory_package_created`). The reader is
+traust-core's recording clock check (the recording lock, traust-core#647): a recording whose
+report rows read stored links reads the newest advisory and package link (`max(created_at)`),
+waits until the database clock has passed it, and is refused if its audit is dated at or before
+it. Without the index each read scans a table that grows with every feed; with it, the read is
+one index probe, and a range on `created_at` rides the same index.
+
+- **Fact or derivation:** neither. An index stores nothing a reader sees; it serves the named
+  read above.
+- **Producer and reader:** the rows are core's feed writes (`get_or_add`); the read is core's
+  clock check. No new column, enum or view.
+- **Already there:** neither table had an index ordered by time (only `idx_advisory_alias_of`
+  and `idx_advisory_package_package`, and the unique keys).
+- **Smallest additive change:** two `CREATE INDEX IF NOT EXISTS`, no row or column changes, so
+  an unattended upgrade applies it. Both tables are append-only (`0012`).
+- **Invariant:** none added; the index enforces nothing.
+- **Blast radius:** the two indexes. A PostgreSQL build holds feed inserts until the upgrade
+  commits, so apply it with feed writers stopped ([rollout](db/v1/migrations/README.md)).
+  Enrolling a store from before the channel verifies them by name (their objects are
+  indexes, not columns).
+
 ## A rebaseline move on its decision
 
 When a person accepts a `rebaseline_mapping` review, traust-core's settlement writes a
