@@ -6,6 +6,10 @@
 -- reject-mutation guards this baseline predates (its touch trigger then never
 -- fires). Affected-version ranges stay in the artifact; this row says
 -- only "advisory A touches package P".
+--
+-- Its newest row (traust-core's recording clock check) is read through
+-- idx_advisory_package_created on created_at, from the upgrade channel's
+-- migrations/<dialect>/upgrades/0016_advisory_created_index.sql.
 CREATE TABLE IF NOT EXISTS advisory_package (
     id TEXT NOT NULL DEFAULT (uuid()),
     advisory_id TEXT NOT NULL REFERENCES advisory(id) ON DELETE RESTRICT,

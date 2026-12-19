@@ -6,6 +6,10 @@
 -- reject-mutation guards this baseline predates (its touch trigger then never
 -- fires). alias_of_id self-references the canonical advisory
 -- (null = canonical). Affected-version ranges stay in the artifact, not here.
+--
+-- Its newest row (traust-core's recording clock check) is read through
+-- idx_advisory_created on created_at, from the upgrade channel's
+-- migrations/<dialect>/upgrades/0016_advisory_created_index.sql.
 CREATE TABLE IF NOT EXISTS traust.advisory (
     id UUID NOT NULL DEFAULT gen_random_uuid(),
     alias_of_id UUID REFERENCES traust.advisory(id) ON DELETE RESTRICT,
