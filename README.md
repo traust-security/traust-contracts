@@ -396,8 +396,10 @@ one index probe, and a range on `created_at` rides the same index.
 - **Smallest additive change:** two `CREATE INDEX IF NOT EXISTS`, no row or column changes, so
   an unattended upgrade applies it. Both tables are append-only (`0012`).
 - **Invariant:** none added; the index enforces nothing.
-- **Blast radius:** the two indexes. Enrolling a store from before the channel verifies them by
-  name (their objects are indexes, not columns).
+- **Blast radius:** the two indexes. A PostgreSQL build holds feed inserts until the upgrade
+  commits, so apply it with feed writers stopped ([rollout](db/v1/migrations/README.md)).
+  Enrolling a store from before the channel verifies them by name (their objects are
+  indexes, not columns).
 
 ## A rebaseline move on its decision
 

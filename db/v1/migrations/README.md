@@ -69,6 +69,22 @@ The script adds guards and no column, so nothing in a store's columns says wheth
     columns (`package_id`, `distribution`, `fork`) and `idx_finding_package`, and `0012`'s
     triggers. A store with an older or unknown shape is enrolled through Core, never stamped.
 
+## Rolling out the advisory time indexes (`0016_advisory_created_index.sql`)
+
+The script builds two indexes and changes no row, so it declares no destructive work.
+
+- **Writers wait during the build.** The channel runs a script in one transaction, so
+  `CREATE INDEX CONCURRENTLY` is out of scope. On PostgreSQL a plain build takes a `SHARE`
+  lock on `advisory` and `advisory_package` until the upgrade commits: reads go on, but an
+  insert into either table (a feed's advisory or package-link write) waits for the commit.
+  Apply it with feed writers stopped: let the rollout's upgrade step commit before workers that
+  run feeds start. A writer still running waits, and fails only if its `lock_timeout` or
+  `statement_timeout` is shorter than the build. SQLite has one writer, so its build just
+  queues behind that writer.
+- **Populated but not enrolled:** the script's objects are indexes, not a column. traust-core
+  stamps `0016` only when both indexes are present. With only one present, `0016` runs and its
+  `IF NOT EXISTS` creates the missing one.
+
 ## Rolling back
 
 There is no database rollback, by design. A deployment rolls back by
