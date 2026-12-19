@@ -330,6 +330,40 @@ def test_one_open_owner_row_per_team(db: Db) -> None:
     db.rejects("ownership", repository_id=rid, team_id=tid, valid_from=LATER, valid_to=NOW)
 
 
+def test_one_open_membership_row_per_person_and_relationship(db: Db) -> None:
+    migrations.run_upgrades(db.conn, db.engine)
+    # The actor ref, the form every row that names a person carries.
+    ann, john = "human:ahoward@example.invalid", "human:jdoe@example.invalid"
+    tid = db.insert("team", name="installer")
+    db.insert("team_member", team_id=tid, identity=ann, valid_from=NOW)
+    # The same person under the same title twice is the mirror repeating
+    # itself, not a second membership.
+    db.rejects("team_member", team_id=tid, identity=ann, valid_from=LATER)
+    # A second title the source states for the same person is a row of its
+    # own. Keeping one would rank the two by the order they were listed in,
+    # and traust does not rank what the source says.
+    db.insert("team_member", team_id=tid, identity=ann, relationship="manager", valid_from=LATER)
+    db.rejects("team_member", team_id=tid, identity=ann, relationship="manager", valid_from=LATER)
+    # Another person on the same team, and the same person on another team,
+    # are both ordinary rows.
+    db.insert("team_member", team_id=tid, identity=john, valid_from=LATER)
+    other = db.insert("team", name="networking")
+    db.insert("team_member", team_id=other, identity=ann, valid_from=LATER)
+
+
+def test_membership_history_sits_beside_the_open_row(db: Db) -> None:
+    migrations.run_upgrades(db.conn, db.engine)
+    ann = "human:ahoward@example.invalid"
+    tid = db.insert("team", name="installer")
+    db.insert("team_member", team_id=tid, identity=ann, valid_from=NOW, valid_to=LATER)
+    # Closed, so the same title can be recorded again, and both rows stay
+    # queryable as of a time.
+    db.insert("team_member", team_id=tid, identity=ann, valid_from=LATER)
+    db.rejects("team_member", team_id=tid, identity=ann, valid_from=NOW, valid_to=NOW)
+    db.rejects("team_member", team_id=tid, identity="", valid_from=NOW)
+    db.rejects("team_member", team_id=tid, identity=ann, relationship="", valid_from=NOW)
+
+
 def test_artifact_is_one_row_per_producer_and_document(db: Db) -> None:
     rid = repo(db)
     first, second = assessment(db, ref(db, rid)), assessment(db, ref(db, rid, "dev"))

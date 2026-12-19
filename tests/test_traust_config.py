@@ -322,6 +322,9 @@ def test_countersign_policies_reject(countersign: dict) -> None:
         {"overrides": {"safe_exec_profiles": "./profiles.yaml"}},
         {"overrides": {"feeds": "./feeds.yaml"}},
         {"identity": {"login": {"issuer": "https://i.example.invalid"}}},
+        {"ownership": {"provider": ""}},
+        {"ownership": {"url": "https://org.example.invalid"}},
+        {"ownership": {}},
         [],
     ],
     ids=[
@@ -350,12 +353,22 @@ def test_countersign_policies_reject(countersign: dict) -> None:
         "safe-exec-is-not-configurable",
         "feeds-registry-is-not-configurable",
         "login-without-client",
+        "ownership-provider-unnamed",
+        "ownership-provider-is-not-a-url",
+        "ownership-section-without-provider",
         "not-a-mapping",
     ],
 )
 def test_the_schema_rejects(document: object) -> None:
     with pytest.raises(jsonschema.ValidationError):
         _validate(document)
+
+
+def test_the_ownership_provider_is_named_not_addressed() -> None:
+    # A name, because the provider is installed beside traust and found by its entry
+    # point; an address would make the reader someone else's running service.
+    _validate({"ownership": {"provider": "org-directory"}})
+    _validate({})  # absent: no sync, and nothing revoked
 
 
 def test_locations_keep_unknown_keys_as_before() -> None:

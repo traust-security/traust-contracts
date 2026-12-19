@@ -43,6 +43,7 @@ SHIPPED = [
     "0014_assessment_impact",
     "0015_dependency_replacement",
     "0016_advisory_created_index",
+    "0017_team_member",
 ]
 # the next script after the shipped channel
 FUTURE = f"{len(SHIPPED) + 1:04d}_add_note"
