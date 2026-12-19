@@ -93,12 +93,16 @@ The script builds two indexes and changes no row, so it declares no destructive 
   `traust-server --config traust.yaml db upgrade` and confirm only
   `0017_team_member` is pending; rerun with `--apply`. The script adds one
   table and touches no existing row.
-- **Populated but not enrolled:** enroll with the **`0016` Core/contracts
-  pair** first, then upgrade with the `0017` pair. Stamping presumes a schema
-  rather than building one, so a store enrolled with the `0017` pair is marked
-  through `0017` without ever getting the table, and every later upgrade skips
-  the script. The failure surfaces later, as a membership write against a
-  table that is not there.
+- **Populated but not enrolled:** never stamp what the store doesn't carry
+  (see the `0012` note above).
+  - Verify the store's live schema first. Enroll it through traust-core,
+    which stamps only the scripts whose objects it verifies and runs the rest.
+  - `stamp_channel` through `0017` presumes the store current and runs no SQL.
+    Use it only on a store verified to carry `team_member`,
+    `uq_team_member_open`, `idx_team_member_identity`,
+    `idx_team_member_team_valid_from` and the `team_member_touch` trigger.
+    Otherwise every later upgrade skips the script, and the failure surfaces
+    later, as a membership write against a table that is not there.
 
 Nothing backfills the table. It stays empty until a sync runs, and an empty
 `team_member` means "no roster recorded yet", not "these teams have nobody".
