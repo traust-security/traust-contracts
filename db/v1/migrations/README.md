@@ -69,6 +69,22 @@ The script adds guards and no column, so nothing in a store's columns says wheth
     columns (`package_id`, `distribution`, `fork`) and `idx_finding_package`, and `0012`'s
     triggers. A store with an older or unknown shape is enrolled through Core, never stamped.
 
+## Rolling out the auto-accept widening (`0016_decision_auto_accept_widening.sql`)
+
+The script changes a CHECK and adds no column. It declares destructive work on both dialects.
+
+- **Fresh database or stamped at `0015`:** `0016` is the only pending script. On SQLite it is a
+  declared rebuild of `decision`: it copies every decision under the write lock, so writers
+  wait for it.
+- **A SQLite store with a dangling reference anywhere:** the rebuild checks every foreign key
+  in the database (`PRAGMA foreign_key_check`), not only the references to `decision`. A row
+  written while enforcement was off that points at nothing makes it refuse and stamp nothing.
+  Find the rows with `PRAGMA foreign_key_check`, repair them, then upgrade.
+- **Populated but not enrolled:** the objects are a constraint, not a column. On PostgreSQL that
+  is `chk_decision_auto_accept_tier`; on SQLite it is the `not_affected` in `decision`'s CHECK,
+  read from `sqlite_master`. Core's check for `0016` must read the constraint. `stamp_channel`
+  presumes it and runs nothing.
+
 ## Rolling back
 
 There is no database rollback, by design. A deployment rolls back by

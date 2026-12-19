@@ -104,6 +104,27 @@ The channel's rules:
 - **In-transaction only.** Scripts run inside one transaction with their
   stamp, so `CREATE INDEX CONCURRENTLY` (which postgres forbids there) is
   out of scope; use a plain `CREATE INDEX`.
+- **A SQLite table rebuild is declared.** SQLite changes a table's CHECK only
+  by rebuilding it, following
+  [its twelve-step procedure](https://www.sqlite.org/lang_altertable.html#otheralter):
+  create `<table>_new`, copy every row (with its rowid), drop the old table,
+  rename, then recreate the table's indexes and triggers. Dropping a table that
+  others reference needs foreign-key enforcement off, and SQLite only changes
+  that outside a transaction. A SQLite script that rebuilds a table declares it
+  with a `-- sqlite-rebuild: <table>` line, beside its `-- destructive:` reason
+  (the loader refuses a rebuild without one). The runner then:
+  1. sets `PRAGMA foreign_keys = OFF`, and refuses if that didn't take (the
+     connection was already inside a transaction);
+  2. applies the script and its stamp in one `BEGIN IMMEDIATE` transaction;
+  3. before the commit, checks that `PRAGMA foreign_key_check` reports
+     nothing (over the whole database) and that the table keeps its row
+     count and every column, index and trigger it had, by name. A failed
+     check rolls everything back and refuses, naming it;
+  4. restores the connection's own enforcement setting, whatever happened.
+
+  Scripts never set `PRAGMA foreign_keys` themselves: the loader refuses one.
+  PostgreSQL alters constraints in place, inside the usual transaction, and
+  ignores the line. The first rebuild is `0016_decision_auto_accept_widening`.
 - **Whole, once, transaction-free.** A script carries no `BEGIN`/`COMMIT` of
   its own; the runner applies each script whole with its stamp in one
   transaction, and a dry run plans without touching the database.

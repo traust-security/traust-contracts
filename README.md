@@ -112,8 +112,9 @@ repository's own value may only tighten that floor: a looser one never takes eff
 closed), and traust-core's preflight reports it, as it does an unregistered UUID. The first slice covers
 the false-positive auto-accept bar, the audit sample rate and `validation_refutation.auto_accept`
 (shipped false: whether a validation run's false positive stands without a person, still subject
-to the audit sample); a machine `not_affected` still
-always waits for a person (the `decision` DDL keeps `auto_accept_tier` to `false_positive`).
+to the audit sample). This schema has no setting for a machine `not_affected` or a challenged
+vector yet, so both still wait for a person; the `decision` DDL already admits their stamp (see
+[The auto-accept stamp](#the-auto-accept-stamp)).
 
 `compliance.docs_targets` binds registered product UUIDs to explicit official
 documentation slugs, versions and optional guide names. These are adopter facts,
@@ -419,6 +420,35 @@ fingerprint then finds its finding by an exact lookup of the current fingerprint
   the same rule as the CHECK, as a condition on the first field (all set on a `baseline_rewrite`
   decision, or all null). The move to the same fingerprint is the store's check alone: JSON
   Schema can't compare two fields' values.
+
+## The auto-accept stamp
+
+`decision.auto_accept_tier` records that a machine verdict stands without a person's countersign
+because the adopter's `review.countersign` policy waived it. traust-core stamps it once, at
+insert, and the decision's append-only guard covers it like every judged column. Upgrade
+`0016_decision_auto_accept_widening` widens what the stamp may sit on, for countersign phase 2:
+
+```sql
+NOT auto_accept_tier OR (assessment_id IS NOT NULL AND (
+    (validity IS NOT NULL AND validity IN ('false_positive', 'not_affected'))
+    OR challenged_cvss_vector IS NOT NULL
+))
+```
+
+- **An assessment's decision only.** A person's decision (an `actor`) never carries the stamp.
+  The decision already refuses an actor beside an assessment.
+- **Its `false_positive` or `not_affected`, or its challenged vector.** Whether a vector lowers the
+  score is a calculator result, so the rule can't check it. traust-core, the sole writer, stamps a
+  vector only when its policy waives that countersign (README question 5).
+- **Null-safe.** A CHECK passes on NULL, so a stamp with no validity and no vector is refused
+  explicitly.
+- **Existing rows** satisfy the widened rule, which admits everything the old one did. Nothing
+  is backfilled.
+
+PostgreSQL drops the baseline's unnamed CHECK (found by the one column it reads, and only when
+exactly one CHECK reads it) and adds `chk_decision_auto_accept_tier`. SQLite can change a CHECK
+only by rebuilding the table, so its script is a declared rebuild (see the
+[model README](db/v1/traust/README.md#upgrades), Upgrades).
 
 ## Attempt-scoped external references
 
