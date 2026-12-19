@@ -42,6 +42,7 @@ SHIPPED = [
     "0013_decision_rebaseline_move",
     "0014_assessment_impact",
     "0015_dependency_replacement",
+    "0016_decision_countersign_waived",
 ]
 # the next script after the shipped channel
 FUTURE = f"{len(SHIPPED) + 1:04d}_add_note"

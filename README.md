@@ -113,7 +113,9 @@ closed), and traust-core's preflight reports it, as it does an unregistered UUID
 the false-positive auto-accept bar, the audit sample rate and `validation_refutation.auto_accept`
 (shipped false: whether a validation run's false positive stands without a person, still subject
 to the audit sample); a machine `not_affected` still
-always waits for a person (the `decision` DDL keeps `auto_accept_tier` to `false_positive`).
+always waits for a person (the `decision` DDL keeps `auto_accept_tier` to `false_positive`; the
+phase-2 waiver is a column of its own, see
+[A waived countersign on its decision](#a-waived-countersign-on-its-decision)).
 
 `compliance.docs_targets` binds registered product UUIDs to explicit official
 documentation slugs, versions and optional guide names. These are adopter facts,
@@ -419,6 +421,37 @@ fingerprint then finds its finding by an exact lookup of the current fingerprint
   the same rule as the CHECK, as a condition on the first field (all set on a `baseline_rewrite`
   decision, or all null). The move to the same fingerprint is the store's check alone: JSON
   Schema can't compare two fields' values.
+
+## A waived countersign on its decision
+
+Countersign phase 2 lets an adopter's `review.countersign` policy auto-accept a machine
+`not_affected`, and waive the countersign on a CVSS-lowering challenged vector. Upgrade
+`0016_decision_countersign_waived` records that outcome where it happens, on the decision,
+when traust-core writes it: `countersign_waived` (boolean, `FALSE` by default). The policy that
+waived it can change later; the stamp is the event, so it is stored, never re-derived from
+today's policy.
+
+- **Only an assessment's `not_affected` or challenged vector.** A CHECK refuses a waiver on an
+  actor's decision (a person needs no waiver), and on an assessment's decision that is neither a
+  `not_affected` nor carrying `challenged_cvss_vector`, so a `false_positive` with no vector is
+  refused. Whether the vector lowers the score is traust-core's check (its calculator scores
+  the vector; the store never does), as is the policy that waived it.
+- **`auto_accept_tier` is unchanged.** It stays the false-positive stamp, and its CHECK still
+  keeps it to an assessment's `false_positive`. Widening that CHECK would rebuild `decision` on
+  SQLite, which the channel can't do on a populated store (`review_item`, `decision_approver`,
+  `decision_divergence`, `ledger_events` and `decision` itself reference it `ON DELETE
+  RESTRICT`), so the phase-2 conditions get a column of their own.
+- **Two columns now say "stands without a person".** A reader treats a decision as standing
+  unreviewed when `auto_accept_tier OR countersign_waived`, and reads which policy applied from
+  the column that is set (the false-positive bar, or a phase-2 condition). Both can hold only on
+  an assessment's `false_positive` that carries a challenged vector. The overlap is the cost of
+  not rebuilding the table: one column would read more simply.
+- **Set at insert.** The decision's append-only guard covers the column like every judged
+  column (the script recreates it, declared destructive, as `0007` and `0013` did). On SQLite the
+  recreated guard still compares the rowid, and `0013`'s replace and nonpositive-rowid guards
+  stand. Existing decisions keep `FALSE`; nothing is backfilled. traust-core's `statement_key`
+  must cover the column when it is set, so a waived and an unwaived statement of one verdict are
+  two statements, never a retry.
 
 ## Attempt-scoped external references
 
