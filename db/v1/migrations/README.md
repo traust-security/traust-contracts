@@ -32,6 +32,44 @@ order still marked `leased`. Let that lease expire and reclaim it; the new
 claim issues a positive generation. Historical completions have no recorded
 `completed_by` worker and cannot be replayed as that worker.
 
+## Declared SQLite table rebuilds
+
+Runner infrastructure for a shape change SQLite can't make in place. SQLite changes a table's
+CHECK constraint only by rebuilding the table, and `ALTER TABLE` can't change an existing
+column's constraint either. PostgreSQL can, with `ALTER TABLE ... DROP/ADD CONSTRAINT`, so only
+the SQLite script of a pair rebuilds.
+
+- **When to use it:** a SQLite script must recreate a table, for example to widen a CHECK to a
+  new enum value. An additive change (a new column, index or table) never needs it. The first
+  expected consumer is the ExploitIQ plan's D1, which widens
+  `assessment_impact.evidence_level` (from `0014`, pinned to the `dependency-evidence-level`
+  enum). No shipped script uses it yet.
+- **How to declare it:** a `-- sqlite-rebuild: <table>` line, once, naming one table, beside a
+  `-- destructive: <reason>` line. A rebuild drops the table, so the loader refuses one with no
+  reason. The script follows SQLite's
+  [twelve-step procedure](https://www.sqlite.org/lang_altertable.html#otheralter). It creates
+  `<table>_new` and copies every row, naming `rowid` (append-only guards compare it). Then it
+  drops the old table, renames the new one, and recreates every index and trigger the table had.
+  It carries no transaction statements and never sets `PRAGMA foreign_keys`: the loader refuses
+  both, because the runner owns them.
+- **What the runner does:** it turns foreign-key enforcement off, and refuses if that didn't
+  take (the connection was already inside a transaction). It applies the script and its stamp in
+  one `BEGIN IMMEDIATE` transaction. Before committing, it checks that:
+  - `PRAGMA foreign_key_check` reports nothing, over the whole database, not only the rebuilt
+    table's references;
+  - the table holds as many rows as before;
+  - the table keeps every column, index and trigger it had, by name.
+
+  A failed check rolls back the script and stamp, and the refusal names the check. The runner
+  then restores the connection's own enforcement setting, whatever happened.
+- **Operational cost:** the copy holds the write lock, so writers wait for it. A row anywhere in
+  the database that points at nothing makes a rebuild refuse: a writer with enforcement off
+  (SQLite's per-connection default) can leave one. Find such rows with
+  `PRAGMA foreign_key_check`, repair them, then upgrade.
+- **What it does not check:** the definitions of the recreated indexes, triggers and column
+  constraints, only that each exists by name. The script and its review own those, so a test
+  should compare them with the store before the rebuild.
+
 ## Stores built from an unmerged pin
 
 The channel's promises (immutable, gapless, data-preserving) cover scripts merged here. A

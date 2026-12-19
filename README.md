@@ -174,6 +174,10 @@ databases never see, and never as a hand-applied ALTER. The per-namespace
 `upgrades/` folders and `*_upgrade()` helpers are deleted; do not recreate
 them. The channel's contract — naming, ordering, additivity, immutability —
 is [db/v1/traust/README.md](db/v1/traust/README.md), Upgrades.
+A SQLite script that must rebuild a table (to widen a CHECK, say) declares it with
+`-- sqlite-rebuild: <table>`. The runner then applies it with foreign-key enforcement off and
+checks the result before committing. See
+[db/v1/migrations](db/v1/migrations/README.md#declared-sqlite-table-rebuilds).
 
 ## Stored census observations
 

@@ -22,6 +22,19 @@ The runner executes over a DBAPI connection in autocommit mode (sqlite3
 isolation_level=None, psycopg autocommit=True) and manages its own
 transactions. Concurrent opens are safe: an apply whose stamp insert loses a
 race rolls back, re-reads, and skips a script another process applied first.
+
+A SQLite table rebuild: SQLite changes a table's CHECK constraints only by
+rebuilding the table (its documented twelve-step procedure: create the new
+table, copy every row, drop the old one, rename, recreate its indexes and
+triggers). Dropping a table that other tables reference needs foreign-key
+enforcement off, which SQLite only changes outside a transaction. A SQLite
+script declares that work with a '-- sqlite-rebuild: <table>' line, and the
+runner applies it outside its usual wrapper: enforcement off, then the script
+and its stamp in one transaction that commits only when PRAGMA
+foreign_key_check reports nothing, the table holds as many rows as before and
+keeps every column, index and trigger it had, then enforcement restored to
+what the connection had. A rebuild is destructive work, so it must declare a
+reason too. PostgreSQL alters constraints in place and ignores the line.
 """
 
 from __future__ import annotations
@@ -61,6 +74,14 @@ _TRANSACTION = re.compile(
 # Statement-initial DROP/TRUNCATE/DELETE, or a DROP COLUMN anywhere.
 _DESTRUCTIVE = re.compile(r"(?im)(?:\A|;)\s*(?:DROP|TRUNCATE|DELETE)\b|\bDROP\s+COLUMN\b")
 _DESTRUCTIVE_MARKER = "-- destructive:"
+# A declared SQLite table rebuild: the line's one argument names the table.
+_REBUILD = re.compile(r"(?im)^[ \t]*--[ \t]*sqlite-rebuild:(.*)$")
+_TABLE = re.compile(r"\A[a-z][a-z0-9_]*\Z")
+# Statement-initial PRAGMA foreign_keys: enforcement is the runner's to change, and inside the
+# runner's transaction SQLite ignores the pragma, so a script's own would silently do nothing.
+_FOREIGN_KEYS = re.compile(
+    r"(?im)(?:\A|;)\s*PRAGMA\s+(?:[A-Za-z_][A-Za-z0-9_]*\s*\.\s*)?foreign_keys\b"
+)
 
 _STAMP_TABLE: dict[str, str] = {"postgres": "traust.db_upgrade", "sqlite": "db_upgrade"}
 _BEGIN: dict[str, str] = {"postgres": "BEGIN", "sqlite": "BEGIN IMMEDIATE"}
@@ -87,6 +108,8 @@ class Upgrade:
     sha256: str
     statements: tuple[str, ...]
     destructive: str | None = None
+    # the table a SQLite script rebuilds ('-- sqlite-rebuild: <table>'); None elsewhere
+    sqlite_rebuild: str | None = None
 
 
 def _scans(sql: str) -> tuple[str, str]:
@@ -143,6 +166,19 @@ def _scans(sql: str) -> tuple[str, str]:
             without_literals.append(char)
             i += 1
     return "".join(code), "".join(without_literals)
+
+
+def _rebuild_table(path: Path, sql: str) -> str | None:
+    """The table a SQLite script declares it rebuilds, or None when it declares none."""
+    declared = [match.group(1).strip() for match in _REBUILD.finditer(sql)]
+    if not declared:
+        return None
+    if len(declared) > 1 or _TABLE.match(declared[0]) is None:
+        raise MigrationError(
+            f"{path.name} declares a rebuild as '-- sqlite-rebuild: <table>', once, naming "
+            f"one table: {declared}"
+        )
+    return declared[0]
 
 
 def _destructive_reason(sql: str) -> str | None:
@@ -259,6 +295,11 @@ def _load_upgrade(dialect: Dialect, path: Path) -> Upgrade:
         raise MigrationError(
             f"{path.name} carries its own transaction statement; the runner owns those"
         )
+    if _FOREIGN_KEYS.search(without_literals):
+        raise MigrationError(
+            f"{path.name} sets PRAGMA foreign_keys itself; the runner owns enforcement - "
+            "declare '-- sqlite-rebuild: <table>' for a rebuild that needs it off"
+        )
     reason = _destructive_reason(sql)
     if _DESTRUCTIVE.search(code) and reason is None:
         raise MigrationError(
@@ -266,12 +307,101 @@ def _load_upgrade(dialect: Dialect, path: Path) -> Upgrade:
             "declared reason: add a '-- destructive: <reason>' line - destructive "
             "scripts are deliberate, reviewed, and rare"
         )
+    rebuild = _rebuild_table(path, sql) if dialect == "sqlite" else None
+    if rebuild is not None and reason is None:
+        raise MigrationError(
+            f"{path.name} rebuilds {rebuild} without a declared reason: a rebuild drops the "
+            "table, so add a '-- destructive: <reason>' line"
+        )
     return Upgrade(
         path.stem,
         hashlib.sha256(path.read_bytes()).hexdigest(),
         tuple(bootstrap_statements(dialect, path)),
         destructive=reason,
+        sqlite_rebuild=rebuild,
     )
+
+
+def _table_shape(conn: _Connection, table: str) -> tuple[int, set[str], set[str]]:
+    """(rows, columns, authored indexes and triggers) of a SQLite table: what a rebuild must
+    carry across. ``table`` is a checked identifier (_TABLE), never caller text."""
+    rows = int(conn.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0])
+    columns = {str(row[1]) for row in conn.execute(f'PRAGMA table_xinfo("{table}")').fetchall()}
+    objects = {
+        f"{kind} {name}"
+        for kind, name in conn.execute(
+            "SELECT type, name FROM sqlite_master WHERE type IN ('index', 'trigger') "
+            f"AND tbl_name = '{table}' AND sql IS NOT NULL"
+        ).fetchall()
+    }
+    return rows, columns, objects
+
+
+def _apply_sqlite_rebuild(conn: _Connection, upgrade: Upgrade, table: str) -> bool:
+    """Apply a declared SQLite table rebuild with its stamp; False when a concurrent open
+    stamped it first.
+
+    SQLite's twelve-step procedure: foreign-key enforcement off (only outside a transaction
+    does the pragma take), the script and its stamp in one transaction, PRAGMA
+    foreign_key_check and the table's row count, columns, indexes and triggers checked
+    before the commit, and enforcement restored to the connection's own setting whatever
+    happens. A failed check rolls everything back and refuses. ``table`` is the
+    script's declared, checked identifier (_TABLE)."""
+    enforced = bool(conn.execute("PRAGMA foreign_keys").fetchone()[0])
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        if conn.execute("PRAGMA foreign_keys").fetchone()[0]:
+            raise MigrationError(
+                f"upgrade {upgrade.name} rebuilds {table} but foreign-key enforcement stayed "
+                "on: the connection is inside a transaction, where SQLite ignores the pragma"
+            )
+        conn.execute(_BEGIN["sqlite"])
+        try:
+            if applied_upgrades(conn, "sqlite").get(upgrade.name) == upgrade.sha256:
+                conn.execute("ROLLBACK")
+                return False
+            rows, columns, objects = _table_shape(conn, table)
+            for statement in upgrade.statements:
+                conn.execute(statement)
+            violations = conn.execute("PRAGMA foreign_key_check").fetchall()
+            if violations:
+                raise MigrationError(
+                    f"upgrade {upgrade.name} rebuilt {table} but {len(violations)} row(s) "
+                    "fail a foreign key after the rebuild (in "
+                    f"{', '.join(sorted({str(row[0]) for row in violations}))}): rolled back"
+                )
+            rows_after, columns_after, objects_after = _table_shape(conn, table)
+            if rows_after != rows:
+                raise MigrationError(
+                    f"upgrade {upgrade.name} rebuilt {table} with {rows_after} row(s) where it "
+                    f"held {rows}: rolled back"
+                )
+            lost = sorted(columns - columns_after) + sorted(objects - objects_after)
+            if lost:
+                raise MigrationError(
+                    f"upgrade {upgrade.name} rebuilt {table} without {', '.join(lost)}: a "
+                    "rebuild recreates every column, index and trigger the table had - "
+                    "rolled back"
+                )
+            conn.execute(
+                f"INSERT INTO {_STAMP_TABLE['sqlite']} (name, sha256) "
+                f"VALUES ('{upgrade.name}', '{upgrade.sha256}')"
+            )
+            conn.execute("COMMIT")
+        except BaseException:
+            with contextlib.suppress(Exception):
+                conn.execute("ROLLBACK")
+            raise
+        log.info(
+            "db upgrade rebuilt table dialect=sqlite name=%s table=%s rows=%d",
+            upgrade.name,
+            table,
+            rows,
+            extra={"operation": "db.upgrade", "outcome": "rebuilt", "count": rows},
+        )
+        return True
+    finally:
+        conn.execute(f"PRAGMA foreign_keys = {'ON' if enforced else 'OFF'}")
 
 
 def applied_upgrades(conn: _Connection, dialect: Dialect) -> dict[str, str]:
@@ -343,14 +473,18 @@ def run_upgrades(
             )
         started = time.perf_counter()
         try:
-            conn.execute(_BEGIN[dialect])
-            for statement in upgrade.statements:
-                conn.execute(statement)
-            conn.execute(
-                f"INSERT INTO {_STAMP_TABLE[dialect]} (name, sha256) "
-                f"VALUES ('{upgrade.name}', '{upgrade.sha256}')"
-            )
-            conn.execute("COMMIT")
+            if dialect == "sqlite" and upgrade.sqlite_rebuild is not None:
+                applied = _apply_sqlite_rebuild(conn, upgrade, upgrade.sqlite_rebuild)
+            else:
+                conn.execute(_BEGIN[dialect])
+                for statement in upgrade.statements:
+                    conn.execute(statement)
+                conn.execute(
+                    f"INSERT INTO {_STAMP_TABLE[dialect]} (name, sha256) "
+                    f"VALUES ('{upgrade.name}', '{upgrade.sha256}')"
+                )
+                conn.execute("COMMIT")
+                applied = True
         except Exception as error:
             with contextlib.suppress(Exception):
                 conn.execute("ROLLBACK")
@@ -374,11 +508,21 @@ def run_upgrades(
                     "error_type": type(error).__name__,
                 },
             )
+            if isinstance(error, MigrationError):
+                raise  # a rebuild's own refusal: its message names the failed check
             raise MigrationError(
                 f"upgrade {upgrade.name} failed to apply and no concurrent open stamped it: "
                 "the script is wrong, or the shape is already there without a stamp - "
                 "applied by hand - so recreate the database or fix forward with a new script"
             ) from error
+        if not applied:
+            log.info(
+                "db upgrade raced away dialect=%s name=%s - a concurrent open applied it first",
+                dialect,
+                upgrade.name,
+                extra={"operation": "db.upgrade", "outcome": "raced"},
+            )
+            continue
         duration_ms = (time.perf_counter() - started) * 1000
         log.info(
             "db upgrade applied dialect=%s name=%s sha256=%s statements=%d duration_ms=%.1f",
