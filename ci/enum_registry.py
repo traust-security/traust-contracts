@@ -307,12 +307,13 @@ def problems(schemas: dict[str, dict], registry: dict[str, dict]) -> list[str]:
         if name in seen_names:
             out.append(f"{fname}: name {name!r} already used by {seen_names[name]}")
         seen_names[name] = fname
-        if values in seen_sets:
-            out.append(f"{fname}: same value set as {seen_sets[values]}")
-        seen_sets[values] = fname
+        enforced = entry.get("schema_enforced", True)
+        if enforced:
+            if values in seen_sets:
+                out.append(f"{fname}: same value set as {seen_sets[values]}")
+            seen_sets[values] = fname
 
         source = entry.get("source_schema") or ""
-        enforced = entry.get("schema_enforced", True)
         if source:
             hit = resolve(schemas, source, "") if "#" in source else None
             if hit is None:

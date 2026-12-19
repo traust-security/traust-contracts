@@ -1307,3 +1307,11 @@ def test_a_move_without_its_first_field_is_refused(
         _object(stray, "decision")[name] = AUDIT if name == "move_assessment_id" else "x"
         with pytest.raises(ValidationError):
             validator.validate(stray)
+
+
+def test_the_advisory_match_description_names_the_registry() -> None:
+    registry = json.loads((ROOT / "enums/v1/advisory-match.json").read_text())
+    match = json.loads(RECORDS.read_text())["$defs"]["finding"]["properties"]["advisory_match"]
+    assert "advisory-match registry" in match["description"]
+    assert registry["values"] == ["confirmed", "probable"]
+    assert registry["schema_enforced"] is False  # a live DDL consumer, not a schema enum site

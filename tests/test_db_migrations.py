@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
@@ -24,6 +25,7 @@ from traust_contracts.v1.ops import sql as ops_sql
 from traust_contracts.v1.storage import sql as storage_sql
 
 MODULES = (storage_sql, ops_sql, ledger_sql)
+ENUMS = Path(__file__).parents[1] / "enums" / "v1"
 SHIPPED = [
     "0001_repository_disposition",
     "0002_finding_state_columns",
@@ -38,7 +40,10 @@ SHIPPED = [
     "0011_finding_package",
     "0012_advisory_append_only",
     "0013_decision_rebaseline_move",
-    "0014_team_member",
+    "0014_assessment_impact",
+    "0015_dependency_replacement",
+    "0016_advisory_created_index",
+    "0017_team_member",
 ]
 # the next script after the shipped channel
 FUTURE = f"{len(SHIPPED) + 1:04d}_add_note"
@@ -489,8 +494,14 @@ def _names(dialect: str) -> dict[str, str]:
         return {
             "finding": "finding",
             "repository": "repository",
-            "package": "package",
+            "repository_ref": "repository_ref",
             "advisory": "advisory",
+            "advisory_package": "advisory_package",
+            "assessment": "assessment",
+            "package": "package",
+            "assessment_impact": "assessment_impact",
+            "sbom": "sbom",
+            "dependency": "dependency",
             "mark": "?",
             "true": "1",
             "false": "0",
@@ -498,8 +509,14 @@ def _names(dialect: str) -> dict[str, str]:
     return {
         "finding": "traust.finding",
         "repository": "traust.repository",
-        "package": "traust.package",
+        "repository_ref": "traust.repository_ref",
         "advisory": "traust.advisory",
+        "advisory_package": "traust.advisory_package",
+        "assessment": "traust.assessment",
+        "package": "traust.package",
+        "assessment_impact": "traust.assessment_impact",
+        "sbom": "traust.sbom",
+        "dependency": "traust.dependency",
         "mark": "%s",
         "true": "TRUE",
         "false": "FALSE",
@@ -690,6 +707,367 @@ def test_a_package_delete_reads_its_findings_through_an_index(
         ).fetchall()
     [(definition,)] = rows
     assert "package_id" in definition and "IS NOT NULL" in definition
+
+
+def _impact_parents(conn: Any, n: dict[str, str]) -> tuple[str, str, str, str]:
+    """An impact assessment, a tool_scan assessment, a stored advisory and a package."""
+    mark = n["mark"]
+    conn.execute(
+        f"INSERT INTO {n['repository']} (url, public) VALUES ({mark}, {n['true']})",
+        ("https://example.com/r1",),
+    )
+    repo = conn.execute(f"SELECT id FROM {n['repository']}").fetchone()[0]
+    conn.execute(
+        f"INSERT INTO {n['repository_ref']} (repository_id, sha) VALUES ({mark}, {mark})",
+        (repo, "a" * 40),
+    )
+    rref = conn.execute(f"SELECT id FROM {n['repository_ref']}").fetchone()[0]
+    for kind in ("impact", "tool_scan"):
+        conn.execute(
+            f"INSERT INTO {n['assessment']} (repository_ref_id, kind, status, assessor,"
+            f" assessor_version, occurred_at) VALUES ({mark}, {mark}, 'completed',"
+            " 'skill:impact', '1', '2026-12-02T00:00:00Z')",
+            (rref, kind),
+        )
+    [impact] = conn.execute(f"SELECT id FROM {n['assessment']} WHERE kind = 'impact'").fetchone()
+    [other] = conn.execute(f"SELECT id FROM {n['assessment']} WHERE kind <> 'impact'").fetchone()
+    conn.execute(f"INSERT INTO {n['advisory']} (identifier) VALUES ('CVE-2099-0101')")
+    [advisory] = conn.execute(f"SELECT id FROM {n['advisory']}").fetchone()
+    conn.execute(f"INSERT INTO {n['package']} (ecosystem, name) VALUES ('go', 'golang.org/x/net')")
+    [package] = conn.execute(f"SELECT id FROM {n['package']}").fetchone()
+    return impact, other, advisory, package
+
+
+def _impact_row(
+    conn: Any,
+    n: dict[str, str],
+    assessment: str,
+    advisory: str,
+    package: str,
+    classification: str = "likely_affected",
+    evidence_level: str | None = "manifest",
+    version: str | None = "v0.29.0",
+) -> None:
+    mark = n["mark"]
+    conn.execute(
+        f"INSERT INTO {n['assessment_impact']} (assessment_id, advisory_id, package_id, version,"
+        f" classification, evidence_level) VALUES ({mark}, {mark}, {mark}, {mark}, {mark}, {mark})",
+        (assessment, advisory, package, version, classification, evidence_level),
+    )
+
+
+def test_0014_adds_assessment_impact_and_leaves_every_assessment_as_it_was(
+    store: tuple[Any, str, type[Exception]], tmp_path: Path
+) -> None:
+    """0014 on a store that already holds assessments: every assessment row and column
+    survives unchanged (no kind-specific column lands on assessment), and the new child
+    table starts empty."""
+    conn, dialect, _ = store
+    n = _names(dialect)
+    upgrades, script = _through(conn, dialect, tmp_path, "0014_assessment_impact")
+    _impact_parents(conn, n)
+    columns = _columns(conn, dialect, "assessment")
+    before = conn.execute(f"SELECT * FROM {n['assessment']}").fetchall()
+
+    (upgrades / script.name).write_bytes(script.read_bytes())
+    applied = migrations.run_upgrades(conn, dialect, root=tmp_path)
+
+    assert [u.name for u in applied] == ["0014_assessment_impact"]
+    assert conn.execute(f"SELECT * FROM {n['assessment']}").fetchall() == before
+    assert _columns(conn, dialect, "assessment") == columns
+    assert "advisory_id" not in columns
+    assert conn.execute(f"SELECT count(*) FROM {n['assessment_impact']}").fetchone()[0] == 0
+
+
+def test_assessment_impact_holds_one_impact_assessments_facts_and_nothing_else(
+    store: tuple[Any, str, type[Exception]],
+) -> None:
+    """Every constraint, on both dialects: one row per assessment, only stored
+    assessments, advisories and packages, only registered values, unknown version and
+    ungraded evidence as NULL, never an empty string; append-only. (The parent being an
+    impact assessment is the sole writer's rule, core's impact door.)"""
+    conn, dialect, error = store
+    n = _names(dialect)
+    migrations.run_upgrades(conn, dialect)
+    impact, other, advisory, package = _impact_parents(conn, n)
+    if dialect == "postgres":
+        import psycopg
+
+        guard_error: type[Exception] = psycopg.errors.ObjectNotInPrerequisiteState
+    else:
+        guard_error = sqlite3.IntegrityError
+    missing = "00000000-0000-4000-8000-000000000000"
+
+    def refused(**row: Any) -> None:
+        with pytest.raises(error):
+            _impact_row(
+                conn, n, **{"assessment": impact, "advisory": advisory, "package": package, **row}
+            )
+
+    refused(assessment=missing)
+    refused(advisory=missing)
+    refused(package=missing)
+    refused(classification="safe")  # not an impact-classification value
+    refused(evidence_level="reachable")  # not a dependency-evidence-level value
+    refused(version="")
+    refused(evidence_level="")
+    _impact_row(conn, n, impact, advisory, package, version=None, evidence_level=None)
+    refused()  # one row per impact assessment
+    if dialect == "sqlite":  # a replacing insert is refused too, never a silent overwrite
+        mark = n["mark"]
+        [rowid] = conn.execute(f"SELECT rowid FROM {n['assessment_impact']}").fetchone()
+        for statement, args in (
+            (
+                f"INSERT OR REPLACE INTO {n['assessment_impact']} (assessment_id, advisory_id,"
+                f" package_id, classification) VALUES ({mark}, {mark}, {mark}, 'affected')",
+                (impact, advisory, package),
+            ),
+            (
+                f"INSERT OR REPLACE INTO {n['assessment_impact']} (rowid, assessment_id,"
+                f" advisory_id, package_id, classification) VALUES ({mark}, {mark}, {mark},"
+                f" {mark}, 'affected')",
+                (rowid, other, advisory, package),
+            ),
+        ):
+            with pytest.raises(sqlite3.IntegrityError):
+                conn.execute(statement, args)
+    with pytest.raises(guard_error):
+        conn.execute(f"UPDATE {n['assessment_impact']} SET classification = 'affected'")
+    with pytest.raises(guard_error):
+        conn.execute(f"DELETE FROM {n['assessment_impact']}")
+    assert conn.execute(
+        f"SELECT version, classification, evidence_level FROM {n['assessment_impact']}"
+    ).fetchall() == [(None, "likely_affected", None)]
+
+
+def _sbom_with_packages(conn: Any, n: dict[str, str]) -> tuple[str, str, str]:
+    """One SBOM and two packages: the declared upstream and the fork a replace builds."""
+    conn.execute(f"INSERT INTO {n['sbom']} (digest) VALUES ('sha256:replace')")
+    [sbom] = conn.execute(f"SELECT id FROM {n['sbom']}").fetchone()
+    for name in ("golang.org/x/net", "example.test/net"):
+        mark = n["mark"]
+        conn.execute(f"INSERT INTO {n['package']} (ecosystem, name) VALUES ('go', {mark})", (name,))
+    [upstream] = conn.execute(
+        f"SELECT id FROM {n['package']} WHERE name = 'golang.org/x/net'"
+    ).fetchone()
+    [fork] = conn.execute(
+        f"SELECT id FROM {n['package']} WHERE name = 'example.test/net'"
+    ).fetchone()
+    return sbom, upstream, fork
+
+
+def _dependency_row(
+    conn: Any, n: dict[str, str], sbom: str, package: str, version: str, replacement: str | None
+) -> None:
+    mark = n["mark"]
+    conn.execute(
+        f"INSERT INTO {n['dependency']} (sbom_id, package_id, version, direct,"
+        f" replacement_package_id) VALUES ({mark}, {mark}, {mark}, {n['true']}, {mark})",
+        (sbom, package, version, replacement),
+    )
+
+
+def test_0015_links_a_replaced_pin_and_leaves_every_dependency_as_it_was(
+    store: tuple[Any, str, type[Exception]], tmp_path: Path
+) -> None:
+    """0015 on a store that already holds dependencies: every row survives, none names a
+    replacement, and a new pin may link the package a replace builds in its place."""
+    conn, dialect, _ = store
+    n = _names(dialect)
+    upgrades, script = _through(conn, dialect, tmp_path, "0015_dependency_replacement")
+    sbom, upstream, fork = _sbom_with_packages(conn, n)
+    mark = n["mark"]
+    conn.execute(
+        f"INSERT INTO {n['dependency']} (sbom_id, package_id, version, direct)"
+        f" VALUES ({mark}, {mark}, 'v0.28.0', {n['false']})",
+        (sbom, upstream),
+    )
+    before = conn.execute(f"SELECT * FROM {n['dependency']}").fetchall()
+
+    (upgrades / script.name).write_bytes(script.read_bytes())
+    applied = migrations.run_upgrades(conn, dialect, root=tmp_path)
+
+    assert [u.name for u in applied] == ["0015_dependency_replacement"]
+    after = conn.execute(f"SELECT * FROM {n['dependency']}").fetchall()
+    assert [row[:-1] for row in after] == before and [row[-1] for row in after] == [None]
+    _dependency_row(conn, n, sbom, upstream, "v0.29.0", fork)
+    assert (
+        conn.execute(
+            f"SELECT replacement_package_id FROM {n['dependency']} WHERE version = 'v0.29.0'"
+        ).fetchone()[0]
+        == fork
+    )
+
+
+def test_a_replacement_is_a_stored_other_package_set_once(
+    store: tuple[Any, str, type[Exception]],
+) -> None:
+    """Only a stored package, never the pin's own (a same-module replace moves a version);
+    append-only like every dependency row."""
+    conn, dialect, error = store
+    n = _names(dialect)
+    migrations.run_upgrades(conn, dialect)
+    sbom, upstream, fork = _sbom_with_packages(conn, n)
+    if dialect == "postgres":
+        import psycopg
+
+        guard_error: type[Exception] = psycopg.errors.ObjectNotInPrerequisiteState
+    else:
+        guard_error = sqlite3.IntegrityError
+    with pytest.raises(error):
+        _dependency_row(conn, n, sbom, upstream, "v0.29.0", "00000000-0000-4000-8000-000000000000")
+    with pytest.raises(error):
+        _dependency_row(conn, n, sbom, upstream, "v0.29.0", upstream)
+    _dependency_row(conn, n, sbom, upstream, "v0.29.0", fork)
+    with pytest.raises(guard_error):
+        conn.execute(f"UPDATE {n['dependency']} SET replacement_package_id = NULL")
+
+
+def test_the_per_advisory_reads_ride_one_index(store: tuple[Any, str, type[Exception]]) -> None:
+    conn, dialect, _ = store
+    migrations.run_upgrades(conn, dialect)
+    if dialect == "sqlite":
+        rows = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'index'"
+            " AND name = 'idx_assessment_impact_advisory'"
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT indexdef FROM pg_indexes WHERE schemaname = 'traust'"
+            " AND indexname = 'idx_assessment_impact_advisory'"
+        ).fetchall()
+    [(definition,)] = rows
+    assert re.search(r"\(\s*advisory_id\s*,\s*assessment_id\s*\)", definition), definition
+
+
+@pytest.mark.parametrize("dialect", ["sqlite", "postgres"])
+@pytest.mark.parametrize(
+    ("column", "enum"),
+    [("classification", "impact-classification"), ("evidence_level", "dependency-evidence-level")],
+)
+def test_assessment_impacts_value_lists_are_the_contracts_enums(
+    dialect: str, column: str, enum: str
+) -> None:
+    """The DDL spells each list once per dialect; the enum is the registry. A value added to
+    one without the other fails here, not at a writer."""
+    [script] = [u for u in migrations.upgrade_files(dialect) if u.stem == "0014_assessment_impact"]
+    sql = script.read_text(encoding="utf-8")
+    listed = re.search(rf"{column} IN \(([^)]*)\)", sql)
+    assert listed is not None, (dialect, column)
+    values = set(re.findall(r"'([^']+)'", listed.group(1)))
+    registry = json.loads((ENUMS / f"{enum}.json").read_text(encoding="utf-8"))
+    assert values == set(registry["values"]), (dialect, column)
+
+
+def test_0014_is_additive_so_an_unattended_upgrade_applies_it() -> None:
+    """0014 declares no destructive work, so a rollout's seed job opens the store without an
+    operator acknowledging anything."""
+    for dialect in ("sqlite", "postgres"):
+        pending = migrations.pending_upgrades(dialect, {})
+        [script] = [u for u in pending if u.name == "0014_assessment_impact"]
+        assert script.destructive is None, dialect
+
+
+CREATED_INDEXES = {
+    "advisory": "idx_advisory_created",
+    "advisory_package": "idx_advisory_package_created",
+}
+
+
+def _advisory_links(conn: Any, n: dict[str, str]) -> None:
+    """A canonical advisory, an alias of it, a package and the canonical's link to it."""
+    mark = n["mark"]
+    conn.execute(f"INSERT INTO {n['advisory']} (identifier) VALUES ('CVE-2099-0102')")
+    [canonical] = conn.execute(f"SELECT id FROM {n['advisory']}").fetchone()
+    conn.execute(
+        f"INSERT INTO {n['advisory']} (identifier, alias_of_id) VALUES ('GHSA-0000-0000-0000',"
+        f" {mark})",
+        (canonical,),
+    )
+    conn.execute(f"INSERT INTO {n['package']} (ecosystem, name) VALUES ('go', 'golang.org/x/net')")
+    [package] = conn.execute(f"SELECT id FROM {n['package']}").fetchone()
+    conn.execute(
+        f"INSERT INTO {n['advisory_package']} (advisory_id, package_id) VALUES ({mark}, {mark})",
+        (canonical, package),
+    )
+
+
+def _index_definition(conn: Any, dialect: str, name: str) -> str | None:
+    if dialect == "sqlite":
+        row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?", (name,)
+        ).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT indexdef FROM pg_indexes WHERE schemaname = 'traust' AND indexname = %s",
+            (name,),
+        ).fetchone()
+    return None if row is None else row[0]
+
+
+def test_0016_indexes_advisory_times_and_leaves_every_row_as_it_was(
+    store: tuple[Any, str, type[Exception]], tmp_path: Path
+) -> None:
+    """0016 on a store that already holds advisories and package links: both tables are
+    append-only, so the upgrade adds the two indexes and changes no row and no column."""
+    conn, dialect, _ = store
+    n = _names(dialect)
+    upgrades, script = _through(conn, dialect, tmp_path, "0016_advisory_created_index")
+    _advisory_links(conn, n)
+    before = {
+        table: (
+            _columns(conn, dialect, table),
+            conn.execute(f"SELECT * FROM {n[table]} ORDER BY id").fetchall(),
+        )
+        for table in CREATED_INDEXES
+    }
+    assert all(_index_definition(conn, dialect, i) is None for i in CREATED_INDEXES.values())
+
+    (upgrades / script.name).write_bytes(script.read_bytes())
+    applied = migrations.run_upgrades(conn, dialect, root=tmp_path)
+
+    assert [u.name for u in applied] == ["0016_advisory_created_index"]
+    for table, (columns, rows) in before.items():
+        assert _columns(conn, dialect, table) == columns, table
+        assert conn.execute(f"SELECT * FROM {n[table]} ORDER BY id").fetchall() == rows, table
+        assert len(rows) == (2 if table == "advisory" else 1), table
+        assert _index_definition(conn, dialect, CREATED_INDEXES[table]) is not None, table
+
+
+@pytest.mark.parametrize("table", sorted(CREATED_INDEXES))
+def test_the_newest_row_reads_ride_the_created_at_index(
+    store: tuple[Any, str, type[Exception]], table: str
+) -> None:
+    """traust-core's recording clock check reads the newest advisory and package link
+    (``max(created_at)``) and may bound it to recent rows (``created_at >=``); each table's
+    index on ``created_at`` alone serves both, so neither read scans its table."""
+    conn, dialect, _ = store
+    n = _names(dialect)
+    migrations.run_upgrades(conn, dialect)
+    _advisory_links(conn, n)
+    index = CREATED_INDEXES[table]
+    definition = _index_definition(conn, dialect, index)
+    assert definition is not None
+    assert re.search(r"\(\s*created_at\s*\)", definition), definition
+    if dialect == "sqlite":
+        explain, since = "EXPLAIN QUERY PLAN ", "strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 minute')"
+        now = "strftime('%Y-%m-%dT%H:%M:%fZ','now')"
+    else:
+        conn.execute("SET enable_seqscan = off")  # a two-row table: ask whether it can, not cost
+        explain, since = "EXPLAIN ", "statement_timestamp() - interval '1 minute'"
+        now = "clock_timestamp()"
+    for where in ("", f" WHERE created_at >= {since}"):
+        plan = conn.execute(f"{explain}SELECT max(created_at), {now} FROM {n[table]}{where}")
+        text = " ".join(str(part) for row in plan.fetchall() for part in row)
+        assert index in text, text
+
+
+def test_0016_is_additive_so_an_unattended_upgrade_applies_it() -> None:
+    """0016 declares no destructive work: a rollout's seed job opens the store unattended."""
+    for dialect in ("sqlite", "postgres"):
+        pending = migrations.pending_upgrades(dialect, {})
+        [script] = [u for u in pending if u.name == "0016_advisory_created_index"]
+        assert script.destructive is None, dialect
 
 
 def test_a_failed_bootstrap_still_drops_the_test_database(

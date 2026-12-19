@@ -27,7 +27,6 @@
     "locations",
     "overrides",
     "ownership",
-    "impact",
     "model-registry"
   ],
   "used_in_schemas": [

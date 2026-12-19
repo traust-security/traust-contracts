@@ -295,7 +295,8 @@ class PeachInterface(ContractModel):
 
 
 class PeachIsolationReview(ContractModel):
-    """PEACH tenant-isolation review; required for harness >= 0.15.0."""
+    """PEACH tenant-isolation review; required for code and container audits from harness >=
+    0.15.0, never for an rpm audit."""
 
     omit_unset_empty_fields = frozenset({"interfaces"})
 

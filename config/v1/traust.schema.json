@@ -277,6 +277,38 @@
           "type": "string",
           "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
           "description": "The name of an environment variable; the value never goes in this file."
+        },
+        "countersign": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "When a machine verdict stands without a person's countersign. Each level sets only the conditions it changes. A product's value for a condition is its own setting, else `default`, else traust-core's shipped default; the strictest of those among the products that include a repository is that repository's floor (`default`, else shipped, for a repository in no product). A repository's own policy may only tighten its floor: a looser value never takes effect, and preflight reports it. traust-core's shipped defaults are (two concurring false-positive votes and no dissent, clean citations, confidence of 8 or more, a low or informational claim, one in ten auto-accepted refutations sampled for a person, and every validation-run refutation sent to a person).",
+          "properties": {
+            "default": {
+              "$ref": "#/$defs/countersign_policy"
+            },
+            "products": {
+              "type": "object",
+              "description": "Policies for registered product UUIDs.",
+              "propertyNames": {
+                "format": "uuid",
+                "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              },
+              "additionalProperties": {
+                "$ref": "#/$defs/countersign_policy"
+              }
+            },
+            "repositories": {
+              "type": "object",
+              "description": "Policies for registered repository UUIDs; a repository's own policy may only tighten the floor its products set.",
+              "propertyNames": {
+                "format": "uuid",
+                "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              },
+              "additionalProperties": {
+                "$ref": "#/$defs/countersign_policy"
+              }
+            }
+          }
         }
       }
     },
@@ -675,90 +707,6 @@
           "description": "The installed ownership provider to sync from, named by its `traust.ownership` entry point. An unknown name refuses startup rather than silently syncing nothing, which would read as an estate nobody owns. The provider must name people the way `identity.identity_claim` does - the roster it writes is joined to the actor columns by that string, and a mismatch routes findings to nobody."
         }
       }
-    },
-    "impact": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "Which analysis tools deepen impact reads. analyzers names tools from the registered arsenal (an unknown name refuses startup); absent or empty means L1 only - the SBOM read stays complete without analyzers. plugins declare command plug-ins: a command printing one impact-evidence document for one query, given as trailing operands after `--` (ecosystem, package, installed version - empty when the commit's SBOMs hold none - and checkout path), capped at its declared level: every field it emits must be at or below that level, and it never states the L1, SBOM or evidence-grade fields core owns.",
-      "properties": {
-        "analyzers": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "plugins": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "name": {
-                "type": "string",
-                "minLength": 1
-              },
-              "ecosystem": {
-                "type": "string",
-                "enum": [
-                  "go",
-                  "npm",
-                  "pypi",
-                  "maven",
-                  "cargo",
-                  "ruby",
-                  "nuget",
-                  "actions",
-                  "docker",
-                  "helm",
-                  "rpm",
-                  "deb",
-                  "apk"
-                ],
-                "description": "The ecosystem the plug-in answers for (enums/v1/ecosystem.json): the same closed vocabulary traust-core's typed config parses, so a value core would refuse fails here first."
-              },
-              "level": {
-                "type": "string",
-                "enum": [
-                  "none",
-                  "manifest",
-                  "binary",
-                  "symbol-usage",
-                  "symbol"
-                ]
-              },
-              "tier": {
-                "type": "string",
-                "enum": [
-                  "L1",
-                  "L4",
-                  "govulncheck",
-                  "feature_pattern",
-                  "binary_scan",
-                  "manifest_scan",
-                  "source_scan",
-                  "sbom_cross_check"
-                ]
-              },
-              "run": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "minItems": 1
-              }
-            },
-            "required": [
-              "name",
-              "ecosystem",
-              "level",
-              "tier",
-              "run"
-            ]
-          }
-        }
-      }
     }
   },
   "$defs": {
@@ -771,6 +719,84 @@
       "type": "string",
       "pattern": "^[a-z][a-z0-9.-]*$",
       "description": "An artifact schema id. traust-core refuses a kind its artifact types do not name, so a typo fails at startup rather than silently keeping the kind forever."
+    },
+    "countersign_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "false_positive": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "auto_accept": {
+              "description": "The bar a machine false positive must meet to stand without a person; false means every machine false positive waits for one.",
+              "oneOf": [
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/auto_accept_bar"
+                }
+              ]
+            }
+          }
+        },
+        "validation_refutation": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "auto_accept": {
+              "type": "boolean",
+              "description": "Whether a machine refutation from a validation run (a false positive) stands without a person, subject to the audit sample (`audit_one_in`); false, the shipped default, sends every one to a person."
+            }
+          }
+        },
+        "audit_one_in": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "One in this many auto-accepted refutations goes to a person (a salted sample, `review.valve_salt_env`); 1 sends every one. Without a salt every one goes."
+        }
+      }
+    },
+    "auto_accept_bar": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "min_votes": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Concurring votes for the refutation."
+        },
+        "min_confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "The triage confidence the verdict must reach (the triage schema's 0-10 scale)."
+        },
+        "claimed_severities": {
+          "type": "array",
+          "uniqueItems": true,
+          "minItems": 1,
+          "items": {
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low",
+              "informational"
+            ]
+          },
+          "description": "The finding's claimed severities the bar applies to."
+        },
+        "require_clean_citations": {
+          "type": "boolean",
+          "description": "Whether the verdict's citation lint must be clean."
+        },
+        "allow_dissent": {
+          "type": "boolean",
+          "description": "Whether a confirming, hardening or other-refutation vote still lets the verdict stand."
+        }
+      }
     }
   }
 }

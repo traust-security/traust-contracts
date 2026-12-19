@@ -69,18 +69,34 @@ The script adds guards and no column, so nothing in a store's columns says wheth
     columns (`package_id`, `distribution`, `fork`) and `idx_finding_package`, and `0012`'s
     triggers. A store with an older or unknown shape is enrolled through Core, never stamped.
 
-## Rolling out team membership (`0014_team_member.sql`)
+## Rolling out the advisory time indexes (`0016_advisory_created_index.sql`)
+
+The script builds two indexes and changes no row, so it declares no destructive work.
+
+- **Writers wait during the build.** The channel runs a script in one transaction, so
+  `CREATE INDEX CONCURRENTLY` is out of scope. On PostgreSQL a plain build takes a `SHARE`
+  lock on `advisory` and `advisory_package` until the upgrade commits: reads go on, but an
+  insert into either table (a feed's advisory or package-link write) waits for the commit.
+  Apply it with feed writers stopped: let the rollout's upgrade step commit before workers that
+  run feeds start. A writer still running waits, and fails only if its `lock_timeout` or
+  `statement_timeout` is shorter than the build. SQLite has one writer, so its build just
+  queues behind that writer.
+- **Populated but not enrolled:** the script's objects are indexes, not a column. traust-core
+  stamps `0016` only when both indexes are present. With only one present, `0016` runs and its
+  `IF NOT EXISTS` creates the missing one.
+
+## Rolling out team membership (`0017_team_member.sql`)
 
 - **Fresh database:** bootstrap the namespaces, then run the whole channel. The
   baseline does not contain `team_member`; the channel is what creates it.
-- **Already stamped at `0013`:** run
+- **Already stamped at `0016`:** run
   `traust-server --config traust.yaml db upgrade` and confirm only
-  `0014_team_member` is pending; rerun with `--apply`. The script adds one
+  `0017_team_member` is pending; rerun with `--apply`. The script adds one
   table and touches no existing row.
-- **Populated but not enrolled:** enroll with the **`0013` Core/contracts
-  pair** first, then upgrade with the `0014` pair. Stamping presumes a schema
-  rather than building one, so a store enrolled with the `0014` pair is marked
-  through `0014` without ever getting the table, and every later upgrade skips
+- **Populated but not enrolled:** enroll with the **`0016` Core/contracts
+  pair** first, then upgrade with the `0017` pair. Stamping presumes a schema
+  rather than building one, so a store enrolled with the `0017` pair is marked
+  through `0017` without ever getting the table, and every later upgrade skips
   the script. The failure surfaces later, as a membership write against a
   table that is not there.
 

@@ -59,6 +59,7 @@ class RepoEvidence(ContractModel):
     binary_symbol_scan: str | None = None
     sbom_scan: str | None = None
     sbom_shipped_version: str | None = None
+    replaced_by: str | None = None
 
 
 class RepoEntry(ContractModel):

@@ -2,7 +2,7 @@
 
 Python 3.11+ contract library (`traust_contracts`). Schemas, enums and DDL; traust-core is its consumer.
 
-Identity vectors are **not** here: only the harness computes identity, so no second-language port needs a shared oracle. Regression fixtures for the recipe live beside the implementation in the ledger package.
+Identity vectors are **not** here: traust-core alone computes finding identity (`services/findings/identity.py`), so no second-language port needs a shared oracle, and no report producer or consumer stamps a fingerprint. Regression fixtures for the recipe live beside that implementation.
 
 - **Before done:** `make lint-fix` then `make test` — CI enforces both; do not skip
 - **Placement — where things live:** each directory has one job, and every
@@ -40,6 +40,13 @@ Identity vectors are **not** here: only the harness computes identity, so no sec
   to load the script without one. Never a bootstrap-only edit
   (existing databases never see it), never a per-namespace `upgrades/` folder
   (deleted), never a `*_upgrade()` helper (deleted), never a hand-applied ALTER
+- **Assessment kinds:** never add a kind-specific column to `assessment`. A
+  kind's structured facts go on its one child table, `assessment_<kind>` (PK `id`,
+  `assessment_id` UNIQUE, append-only, written by the kind's core door in the
+  parent's transaction): a new fact is a column there or stays in the artifact,
+  never another table. A new `assessment_<kind>` table needs a newly registered
+  kind with a named reader. See
+  [README.md](README.md#an-assessment-kinds-facts-assessment_kind).
 - **Lint:** line length 100; ruff E/W/F/I/UP/B/SIM/PTH/RUF (`pyproject.toml`) — `Path` not `os.path`, no bare `except: pass`
 - **Commits:** conventional `type(scope): subject` (`feat`, `fix`, `perf`, `chore`, `ci`, …)
 - **No versions or tags:** traust-core pins this repo by commit SHA

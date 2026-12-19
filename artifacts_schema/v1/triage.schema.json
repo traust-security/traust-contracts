@@ -442,8 +442,9 @@
         },
         "fingerprint_algo": {
           "type": "string",
-          "pattern": "^v\\d+$",
-          "description": "Algorithm version of `fingerprint` (the identity module ALGO_VERSION). Declared for the same reason as `fingerprint` above."
+          "pattern": "^(?:v1|v2|v3|exposure-v1)$",
+          "not": {"type": "string", "pattern": "\\s"},
+          "description": "Identity version of `fingerprint`, as traust-core issued it to the finding the verdict names: a path identity from the identity module's recipe ladder (`v1`, `v2`, `v3`; ALGO_VERSION is `v3`) or an advisory-keyed one (`exposure-v1`, EXPOSURE_ALGO). A triage copies it from the prepared item unchanged. The whitespace guard stops Python validators, where $ matches before a final newline, accepting a trailing newline. Declared for the same reason as `fingerprint` above."
         },
         "challenged_vector": {
           "description": "Changed CVSS metrics this triage proposes for the finding, each citing its evidence (a `citation` the verdict-citations lint verifies, or a bound `impact_row`). Absent: no challenge.",
