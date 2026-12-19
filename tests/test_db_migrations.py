@@ -42,7 +42,7 @@ SHIPPED = [
     "0013_decision_rebaseline_move",
     "0014_assessment_impact",
     "0015_dependency_replacement",
-    "0016_decision_auto_accept_widening",
+    "0016_advisory_created_index",
 ]
 # the next script after the shipped channel
 FUTURE = f"{len(SHIPPED) + 1:04d}_add_note"
@@ -495,6 +495,7 @@ def _names(dialect: str) -> dict[str, str]:
             "repository": "repository",
             "repository_ref": "repository_ref",
             "advisory": "advisory",
+            "advisory_package": "advisory_package",
             "assessment": "assessment",
             "package": "package",
             "assessment_impact": "assessment_impact",
@@ -509,6 +510,7 @@ def _names(dialect: str) -> dict[str, str]:
         "repository": "traust.repository",
         "repository_ref": "traust.repository_ref",
         "advisory": "traust.advisory",
+        "advisory_package": "traust.advisory_package",
         "assessment": "traust.assessment",
         "package": "traust.package",
         "assessment_impact": "traust.assessment_impact",
@@ -962,6 +964,108 @@ def test_0014_is_additive_so_an_unattended_upgrade_applies_it() -> None:
     for dialect in ("sqlite", "postgres"):
         pending = migrations.pending_upgrades(dialect, {})
         [script] = [u for u in pending if u.name == "0014_assessment_impact"]
+        assert script.destructive is None, dialect
+
+
+CREATED_INDEXES = {
+    "advisory": "idx_advisory_created",
+    "advisory_package": "idx_advisory_package_created",
+}
+
+
+def _advisory_links(conn: Any, n: dict[str, str]) -> None:
+    """A canonical advisory, an alias of it, a package and the canonical's link to it."""
+    mark = n["mark"]
+    conn.execute(f"INSERT INTO {n['advisory']} (identifier) VALUES ('CVE-2099-0102')")
+    [canonical] = conn.execute(f"SELECT id FROM {n['advisory']}").fetchone()
+    conn.execute(
+        f"INSERT INTO {n['advisory']} (identifier, alias_of_id) VALUES ('GHSA-0000-0000-0000',"
+        f" {mark})",
+        (canonical,),
+    )
+    conn.execute(f"INSERT INTO {n['package']} (ecosystem, name) VALUES ('go', 'golang.org/x/net')")
+    [package] = conn.execute(f"SELECT id FROM {n['package']}").fetchone()
+    conn.execute(
+        f"INSERT INTO {n['advisory_package']} (advisory_id, package_id) VALUES ({mark}, {mark})",
+        (canonical, package),
+    )
+
+
+def _index_definition(conn: Any, dialect: str, name: str) -> str | None:
+    if dialect == "sqlite":
+        row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?", (name,)
+        ).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT indexdef FROM pg_indexes WHERE schemaname = 'traust' AND indexname = %s",
+            (name,),
+        ).fetchone()
+    return None if row is None else row[0]
+
+
+def test_0016_indexes_advisory_times_and_leaves_every_row_as_it_was(
+    store: tuple[Any, str, type[Exception]], tmp_path: Path
+) -> None:
+    """0016 on a store that already holds advisories and package links: both tables are
+    append-only, so the upgrade adds the two indexes and changes no row and no column."""
+    conn, dialect, _ = store
+    n = _names(dialect)
+    upgrades, script = _through(conn, dialect, tmp_path, "0016_advisory_created_index")
+    _advisory_links(conn, n)
+    before = {
+        table: (
+            _columns(conn, dialect, table),
+            conn.execute(f"SELECT * FROM {n[table]} ORDER BY id").fetchall(),
+        )
+        for table in CREATED_INDEXES
+    }
+    assert all(_index_definition(conn, dialect, i) is None for i in CREATED_INDEXES.values())
+
+    (upgrades / script.name).write_bytes(script.read_bytes())
+    applied = migrations.run_upgrades(conn, dialect, root=tmp_path)
+
+    assert [u.name for u in applied] == ["0016_advisory_created_index"]
+    for table, (columns, rows) in before.items():
+        assert _columns(conn, dialect, table) == columns, table
+        assert conn.execute(f"SELECT * FROM {n[table]} ORDER BY id").fetchall() == rows, table
+        assert len(rows) == (2 if table == "advisory" else 1), table
+        assert _index_definition(conn, dialect, CREATED_INDEXES[table]) is not None, table
+
+
+@pytest.mark.parametrize("table", sorted(CREATED_INDEXES))
+def test_the_newest_row_reads_ride_the_created_at_index(
+    store: tuple[Any, str, type[Exception]], table: str
+) -> None:
+    """traust-core's recording clock check reads the newest advisory and package link
+    (``max(created_at)``) and may bound it to recent rows (``created_at >=``); each table's
+    index on ``created_at`` alone serves both, so neither read scans its table."""
+    conn, dialect, _ = store
+    n = _names(dialect)
+    migrations.run_upgrades(conn, dialect)
+    _advisory_links(conn, n)
+    index = CREATED_INDEXES[table]
+    definition = _index_definition(conn, dialect, index)
+    assert definition is not None
+    assert re.search(r"\(\s*created_at\s*\)", definition), definition
+    if dialect == "sqlite":
+        explain, since = "EXPLAIN QUERY PLAN ", "strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 minute')"
+        now = "strftime('%Y-%m-%dT%H:%M:%fZ','now')"
+    else:
+        conn.execute("SET enable_seqscan = off")  # a two-row table: ask whether it can, not cost
+        explain, since = "EXPLAIN ", "statement_timestamp() - interval '1 minute'"
+        now = "clock_timestamp()"
+    for where in ("", f" WHERE created_at >= {since}"):
+        plan = conn.execute(f"{explain}SELECT max(created_at), {now} FROM {n[table]}{where}")
+        text = " ".join(str(part) for row in plan.fetchall() for part in row)
+        assert index in text, text
+
+
+def test_0016_is_additive_so_an_unattended_upgrade_applies_it() -> None:
+    """0016 declares no destructive work: a rollout's seed job opens the store unattended."""
+    for dialect in ("sqlite", "postgres"):
+        pending = migrations.pending_upgrades(dialect, {})
+        [script] = [u for u in pending if u.name == "0016_advisory_created_index"]
         assert script.destructive is None, dialect
 
 

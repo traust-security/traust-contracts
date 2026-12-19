@@ -32,6 +32,44 @@ order still marked `leased`. Let that lease expire and reclaim it; the new
 claim issues a positive generation. Historical completions have no recorded
 `completed_by` worker and cannot be replayed as that worker.
 
+## Declared SQLite table rebuilds
+
+Runner infrastructure for a shape change SQLite can't make in place. SQLite changes a table's
+CHECK constraint only by rebuilding the table, and `ALTER TABLE` can't change an existing
+column's constraint either. PostgreSQL can, with `ALTER TABLE ... DROP/ADD CONSTRAINT`, so only
+the SQLite script of a pair rebuilds.
+
+- **When to use it:** a SQLite script must recreate a table, for example to widen a CHECK to a
+  new enum value. An additive change (a new column, index or table) never needs it. The first
+  expected consumer is the ExploitIQ plan's D1, which widens
+  `assessment_impact.evidence_level` (from `0014`, pinned to the `dependency-evidence-level`
+  enum). No shipped script uses it yet.
+- **How to declare it:** a `-- sqlite-rebuild: <table>` line, once, naming one table, beside a
+  `-- destructive: <reason>` line. A rebuild drops the table, so the loader refuses one with no
+  reason. The script follows SQLite's
+  [twelve-step procedure](https://www.sqlite.org/lang_altertable.html#otheralter). It creates
+  `<table>_new` and copies every row, naming `rowid` (append-only guards compare it). Then it
+  drops the old table, renames the new one, and recreates every index and trigger the table had.
+  It carries no transaction statements and never sets `PRAGMA foreign_keys`: the loader refuses
+  both, because the runner owns them.
+- **What the runner does:** it turns foreign-key enforcement off, and refuses if that didn't
+  take (the connection was already inside a transaction). It applies the script and its stamp in
+  one `BEGIN IMMEDIATE` transaction. Before committing, it checks that:
+  - `PRAGMA foreign_key_check` reports nothing, over the whole database, not only the rebuilt
+    table's references;
+  - the table holds as many rows as before;
+  - the table keeps every column, index and trigger it had, by name.
+
+  A failed check rolls back the script and stamp, and the refusal names the check. The runner
+  then restores the connection's own enforcement setting, whatever happened.
+- **Operational cost:** the copy holds the write lock, so writers wait for it. A row anywhere in
+  the database that points at nothing makes a rebuild refuse: a writer with enforcement off
+  (SQLite's per-connection default) can leave one. Find such rows with
+  `PRAGMA foreign_key_check`, repair them, then upgrade.
+- **What it does not check:** the definitions of the recreated indexes, triggers and column
+  constraints, only that each exists by name. The script and its review own those, so a test
+  should compare them with the store before the rebuild.
+
 ## Stores built from an unmerged pin
 
 The channel's promises (immutable, gapless, data-preserving) cover scripts merged here. A
@@ -69,21 +107,21 @@ The script adds guards and no column, so nothing in a store's columns says wheth
     columns (`package_id`, `distribution`, `fork`) and `idx_finding_package`, and `0012`'s
     triggers. A store with an older or unknown shape is enrolled through Core, never stamped.
 
-## Rolling out the auto-accept widening (`0016_decision_auto_accept_widening.sql`)
+## Rolling out the advisory time indexes (`0016_advisory_created_index.sql`)
 
-The script changes a CHECK and adds no column. It declares destructive work on both dialects.
+The script builds two indexes and changes no row, so it declares no destructive work.
 
-- **Fresh database or stamped at `0015`:** `0016` is the only pending script. On SQLite it is a
-  declared rebuild of `decision`: it copies every decision under the write lock, so writers
-  wait for it.
-- **A SQLite store with a dangling reference anywhere:** the rebuild checks every foreign key
-  in the database (`PRAGMA foreign_key_check`), not only the references to `decision`. A row
-  written while enforcement was off that points at nothing makes it refuse and stamp nothing.
-  Find the rows with `PRAGMA foreign_key_check`, repair them, then upgrade.
-- **Populated but not enrolled:** the objects are a constraint, not a column. On PostgreSQL that
-  is `chk_decision_auto_accept_tier`; on SQLite it is the `not_affected` in `decision`'s CHECK,
-  read from `sqlite_master`. Core's check for `0016` must read the constraint. `stamp_channel`
-  presumes it and runs nothing.
+- **Writers wait during the build.** The channel runs a script in one transaction, so
+  `CREATE INDEX CONCURRENTLY` is out of scope. On PostgreSQL a plain build takes a `SHARE`
+  lock on `advisory` and `advisory_package` until the upgrade commits: reads go on, but an
+  insert into either table (a feed's advisory or package-link write) waits for the commit.
+  Apply it with feed writers stopped: let the rollout's upgrade step commit before workers that
+  run feeds start. A writer still running waits, and fails only if its `lock_timeout` or
+  `statement_timeout` is shorter than the build. SQLite has one writer, so its build just
+  queues behind that writer.
+- **Populated but not enrolled:** the script's objects are indexes, not a column. traust-core
+  stamps `0016` only when both indexes are present. With only one present, `0016` runs and its
+  `IF NOT EXISTS` creates the missing one.
 
 ## Rolling back
 

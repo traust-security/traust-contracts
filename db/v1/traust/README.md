@@ -124,7 +124,8 @@ The channel's rules:
 
   Scripts never set `PRAGMA foreign_keys` themselves: the loader refuses one.
   PostgreSQL alters constraints in place, inside the usual transaction, and
-  ignores the line. The first rebuild is `0016_decision_auto_accept_widening`.
+  ignores the line. No shipped script rebuilds a table yet; see
+  [db/v1/migrations](../migrations/README.md#declared-sqlite-table-rebuilds).
 - **Whole, once, transaction-free.** A script carries no `BEGIN`/`COMMIT` of
   its own; the runner applies each script whole with its stamp in one
   transaction, and a dry run plans without touching the database.
