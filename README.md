@@ -760,7 +760,9 @@ Core's canonical 0-10 decimal string (the findings rollup's definition). A findi
 its CVSS as a block: the occurrence's score and vector, the severity the vector computes
 (FIRST's qualitative rating, "None" reading informational), and which source won the effective
 severity — `computed` (the vector's band; the score, never a word, labels what was scored),
-`scanner` (the report's word for an unscored finding), `judgement` (a re-rating), or `unrated`.
+`scanner` (the report's word for an unscored finding), `judgement` (a severity word a decision
+recorded before severity words were refused: it still applies, awaiting evidence, until a
+challenged vector replaces it or it is dropped; no new decision carries one), or `unrated`.
 The block is null when no occurrence reported the finding; a computed basis always carries the
 severity it computed, and an effective severity never rides beside an unrated one. For an
 advisory-backed finding the block also carries every authority's kept statement

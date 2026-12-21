@@ -404,7 +404,7 @@
             "informational",
             null
           ],
-          "description": "A decided severity override; null when none."
+          "description": "The severity word a decision recorded before severity words were refused, which still applies until it is replaced by a challenged vector or dropped; null when none. No new decision carries one."
         },
         "last_decision_at": {
           "type": [
@@ -1366,7 +1366,7 @@
             "string",
             "null"
           ],
-          "description": "As recorded, raw; null when none."
+          "description": "As recorded, raw; null when none. Only a decision recorded before severity words were refused carries one: no new decision does."
         },
         "source_channel": {
           "type": [
@@ -1475,7 +1475,7 @@
             "environmental",
             "corrected_base"
           ],
-          "description": "Which source won the effective severity: `authority` is the selected authority statement's band; `environmental` (an advisory-backed finding) and `corrected_base` (a finding with no advisory) are an applied challenged vector's band (`challenge`)."
+          "description": "Which source won the effective severity: `judgement` is a severity word a decision recorded before severity words were refused, awaiting evidence (a challenged vector) or its drop; `authority` is the selected authority statement's band; `environmental` (an advisory-backed finding) and `corrected_base` (a finding with no advisory) are an applied challenged vector's band (`challenge`)."
         },
         "authority_scores": {
           "type": "array",
