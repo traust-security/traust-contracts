@@ -404,7 +404,7 @@
             "informational",
             null
           ],
-          "description": "The severity word a decision recorded before severity words were refused, which still applies until it is replaced by a challenged vector or dropped; null when none. No new decision carries one."
+          "description": "The severity level a decision recorded before levels were refused, which still applies until a replacement applies (an administrator's restatement carrying a vector or clearing it, or a machine lane's challenged vector); null when none. No new decision sets one; a restatement of another field carries it over unchanged."
         },
         "last_decision_at": {
           "type": [
@@ -985,11 +985,13 @@
               "cvss": {
                 "properties": {
                   "basis": {
+                    "$comment": "`judgement` beside a vector's band is pre-D16 history: a severity level a decision recorded before levels were refused, still applying until its review settles; it disappears as those reviews settle, and no new decision makes one.",
                     "enum": [
                       "computed",
                       "authority",
                       "environmental",
-                      "corrected_base"
+                      "corrected_base",
+                      "judgement"
                     ]
                   }
                 }
@@ -1366,7 +1368,7 @@
             "string",
             "null"
           ],
-          "description": "As recorded, raw; null when none. Only a decision recorded before severity words were refused carries one: no new decision does."
+          "description": "As recorded, raw; null when none. Only a decision recorded before levels were refused carries one, or a restatement of such a decision for another field, which carries it over unchanged: no new decision sets one."
         },
         "source_channel": {
           "type": [
@@ -1475,7 +1477,7 @@
             "environmental",
             "corrected_base"
           ],
-          "description": "Which source won the effective severity: `judgement` is a severity word a decision recorded before severity words were refused, awaiting evidence (a challenged vector) or its drop; `authority` is the selected authority statement's band; `environmental` (an advisory-backed finding) and `corrected_base` (a finding with no advisory) are an applied challenged vector's band (`challenge`)."
+          "description": "Which source won the effective severity: `judgement` is a severity level a decision recorded before levels were refused, still applying until an administrator's restatement replaces it with a vector the calculator scores or clears it, or a machine lane's challenged vector applies (a lowering only once countersigned); it can stand beside the vector's band as that history; `authority` is the selected authority statement's band; `environmental` (an advisory-backed finding) and `corrected_base` (a finding with no advisory) are an applied challenged vector's band (`challenge`)."
         },
         "authority_scores": {
           "type": "array",

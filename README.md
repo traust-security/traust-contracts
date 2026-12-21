@@ -760,9 +760,11 @@ Core's canonical 0-10 decimal string (the findings rollup's definition). A findi
 its CVSS as a block: the occurrence's score and vector, the severity the vector computes
 (FIRST's qualitative rating, "None" reading informational), and which source won the effective
 severity — `computed` (the vector's band; the score, never a word, labels what was scored),
-`scanner` (the report's word for an unscored finding), `judgement` (a severity word a decision
-recorded before severity words were refused: it still applies, awaiting evidence, until a
-challenged vector replaces it or it is dropped; no new decision carries one), or `unrated`.
+`scanner` (the report's word for an unscored finding), `judgement` (a severity level a decision
+recorded before levels were refused: it still applies until its replacement applies, an
+administrator's restatement carrying a vector or clearing it, or a machine lane's challenged
+vector, a lowering only once countersigned; it may stand beside the vector's band as that
+history, and no new decision sets one), or `unrated`.
 The block is null when no occurrence reported the finding; a computed basis always carries the
 severity it computed, and an effective severity never rides beside an unrated one. For an
 advisory-backed finding the block also carries every authority's kept statement
@@ -1082,8 +1084,8 @@ A source `citation` is triage-only: validation and fuzzing record against no che
 verify one in. That every changed metric is listed is an intake check in traust-core, not a
 schema rule. KEV, EPSS, vote and precondition counts and threat-model matches are never evidence.
 Triage's `severity` and validation's `severity_validation` scores stay readable as
-narrative and never change a severity. A validation `proposal` is still queued for a person,
-who countersigns an evidenced challenge rather than typing its severity. A fuzz crasher's
+narrative and never change a severity. A validation `proposal` that is only a level changes
+nothing and opens no review; it stays in the document. A fuzz crasher's
 `severity_proposal` is required, except beside a `challenged_vector`: there it may be absent, so
 the crash need state no severity beside the vector traust-core scores.
 
@@ -1093,7 +1095,11 @@ re-application on a new published Base vector no longer carries in `decision_div
 the score and band traust-core's calculator computes from that vector are what a consumer
 trusts. traust-core refuses a decision carrying both a `severity` and a
 `challenged_cvss_vector` on every path that writes one: an assessment's proposal, a person's
-countersign through the service or REST, a restatement and its own re-application. A lowering
+countersign through the service or REST, a restatement and its own re-application. An
+administrator's restatement may carry a vector the calculator scores (an override, which
+replaces any level the restated decision carried) or clear that level; it never sets a bare level.
+An override or clear that lowers the severity waits for one of the restatement's approvers to
+countersign. A lowering
 still waits for a person's countersign before the finding counts at it. When no eligible
 published Base remains (no authority statement selected and no vector of the report's own, which
 traust-core otherwise takes as the Base, as the scanner's selected statement: no source has a score, or every scored statement is a
