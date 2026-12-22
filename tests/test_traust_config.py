@@ -497,3 +497,59 @@ def test_a_reused_alias_is_not_a_cycle(tmp_path: Path) -> None:
         "      0b9e4d72-8a15-4f3c-b6e2-71c0d5a9e844: *strict\n"
     )
     assert load_section("traust.yaml", config_home=_home(tmp_path, text)) is not None
+
+
+@pytest.mark.parametrize(
+    "component_target",
+    [
+        {},
+        {"release_ref_prefixes": []},
+        {"release_ref_prefixes": [{"prefix": "releases"}, {"prefix": "streams/lts"}]},
+        {
+            "release_ref_prefixes": [
+                {"prefix": "builds", "allow_rebuild_suffix": True},
+                {"prefix": "staging", "allow_rebuild_suffix": False},
+                {"prefix": "releases"},
+            ],
+            "rebuild_version_suffix": r"vendor-\d+(?:-[a-z0-9]+)*",
+        },
+    ],
+    ids=["empty", "empty-prefixes", "prefixes-only", "ordered-with-rebuild-suffix"],
+)
+def test_component_target_config_is_selectable(component_target: dict) -> None:
+    _validate({"component_target": component_target})
+
+
+@pytest.mark.parametrize(
+    "component_target",
+    [
+        {"release_ref_prefixes": [{"prefix": ""}]},
+        {"release_ref_prefixes": [{"prefix": "builds^{}"}]},
+        {"release_ref_prefixes": [{"prefix": "builds name"}]},
+        {"release_ref_prefixes": [{"prefix": "builds", "allow_rebuild_suffix": "yes"}]},
+        {"release_ref_prefixes": [{"prefix": "builds", "unknown": True}]},
+        {"release_ref_prefixes": [{"prefix": "builds", "allow_rebuild_suffix": True}]},
+        {"rebuild_version_suffix": r"vendor-\d+"},
+        {"release_ref_prefixes": [], "rebuild_version_suffix": r"vendor-\d+"},
+        {
+            "release_ref_prefixes": [{"prefix": "releases"}],
+            "rebuild_version_suffix": r"vendor-\d+",
+        },
+        {"unknown": 1},
+    ],
+    ids=[
+        "empty-prefix",
+        "git-rev-syntax",
+        "whitespace-in-prefix",
+        "allow-rebuild-not-bool",
+        "unknown-prefix-key",
+        "allow-rebuild-without-suffix",
+        "suffix-without-prefixes",
+        "suffix-with-empty-prefixes",
+        "suffix-without-allow-rebuild",
+        "unknown-top-key",
+    ],
+)
+def test_component_target_config_rejects(component_target: dict) -> None:
+    with pytest.raises(jsonschema.ValidationError):
+        _validate({"component_target": component_target})
