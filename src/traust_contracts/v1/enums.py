@@ -161,6 +161,7 @@ class ReviewReason(StrEnum):
     DEPENDENCY_UPDATE = "dependency_update"
     PATCH_AVAILABLE = "patch_available"
     ANALYST_REVIEW = "analyst_review"
+    SEVERITY_WITHOUT_EVIDENCE = "severity_without_evidence"
 
 
 class RefKind(StrEnum):

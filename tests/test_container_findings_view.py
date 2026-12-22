@@ -1315,3 +1315,23 @@ def test_the_advisory_match_description_names_the_registry() -> None:
     assert "advisory-match registry" in match["description"]
     assert registry["values"] == ["confirmed", "probable"]
     assert registry["schema_enforced"] is False  # a live DDL consumer, not a schema enum site
+
+
+def test_a_severity_word_recorded_before_the_refusal_still_labels_as_judgement(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    _object(document, "decision")["severity"] = "low"
+    _object(document, "disposition")["severity"] = "low"
+    _object(document, "cvss").update(vector=None, severity=None, basis="judgement")
+    _object(document, "finding_view")["effective_severity"] = "low"
+    validator.validate(document)
+
+
+def test_a_pre_d16_level_may_stand_beside_the_vectors_band(
+    validator: Draft202012Validator, document: dict[str, Any]
+) -> None:
+    _object(document, "decision")["severity"] = "low"
+    _object(document, "disposition")["severity"] = "low"
+    _object(document, "cvss")["basis"] = "judgement"  # the vector computes high: history
+    _object(document, "finding_view")["effective_severity"] = "low"
+    validator.validate(document)

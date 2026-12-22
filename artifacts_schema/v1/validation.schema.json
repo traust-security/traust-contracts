@@ -897,7 +897,7 @@
               }
             }
           ],
-          "description": "Machine severity-adjustment PROPOSAL (emitted when |delta| >= 1.0 and the finding's evidence_grade is E0/E1/E2 — never E3). Routed to the countersign queue; machines never write disposition.severity. Superseded by the validated finding's `challenged_vector`, which traust-core scores and admits on its cited steps."
+          "description": "Machine severity-adjustment PROPOSAL (emitted when |delta| >= 1.0 and the finding's evidence_grade is E0/E1/E2 — never E3). Narrative only: traust-core records nothing for it and opens no review. A validation changes a severity only through the validated finding's `challenged_vector`, which traust-core scores and admits on its cited steps."
         }
       },
       "description": "P9: severity validated from live observations. Downgrades are as valuable as upgrades (e.g. exploitation demonstrably required cluster-admin)."

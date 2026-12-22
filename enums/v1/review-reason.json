@@ -31,7 +31,8 @@
     "manual_queue",
     "dependency_update",
     "patch_available",
-    "analyst_review"
+    "analyst_review",
+    "severity_without_evidence"
   ],
   "definitions": {
     "ambiguous_statement": "The submitted statement does not make an unambiguous judgement.",
@@ -47,7 +48,7 @@
     "unsound_refutation": "A machine refutation was judged insufficiently sound to accept.",
     "weak_confirmation": "An E3 inference-only confirmation quarantined for stronger evidence or human review.",
     "ungraded_confirmation": "The confirmation supplies no evidence grade.",
-    "severity_proposal": "A proposed severity change requires review.",
+    "severity_proposal": "Historical: a machine's proposed severity level. Core opens none now: a level-only proposal changes nothing, and severity changes only through a challenged vector the calculator scores.",
     "needs_identity": "The submitted finding has no fingerprint, so the receiver cannot identify which finding the statement concerns.",
     "new_discovery": "A newly discovered finding requires review.",
     "severity_upgrade": "A severity increase requires review.",
@@ -62,7 +63,8 @@
     "manual_queue": "The finding was explicitly queued for manual review.",
     "dependency_update": "A dependency update requires review.",
     "patch_available": "An available patch requires review.",
-    "analyst_review": "An analyst review was requested."
+    "analyst_review": "An analyst review was requested.",
+    "severity_without_evidence": "A decision recorded before severity levels were refused carries one with no evidence. The level still applies until its replacement applies: an administrator's restatement that carries a vector the calculator scores or clears the level, or a machine lane's challenged vector. A raise applies at once; a lowering waits for a countersign (by one of the restatement's approvers for an override). A restatement lowers only by an override: its clear that would lower the severity is refused. A restatement of the decision for another field carries the level, and this review, to the new row."
   },
   "used_in_schemas": [
     "layer.schema.json"
