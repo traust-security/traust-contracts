@@ -1098,8 +1098,9 @@ trusts. traust-core refuses a decision carrying both a `severity` and a
 countersign through the service or REST, a restatement and its own re-application. An
 administrator's restatement may carry a vector the calculator scores (an override, which
 replaces any level the restated decision carried) or clear that level; it never sets a bare level.
-An override or clear that lowers the severity waits for one of the restatement's approvers to
-countersign. A lowering
+Only an override (a vector, scored by the calculator) can lower the severity, and it waits for
+one of the restatement's approvers to countersign; a clear that would lower the severity (leaving
+the finding unrated included) is refused. A lowering
 still waits for a person's countersign before the finding counts at it. When no eligible
 published Base remains (no authority statement selected and no vector of the report's own, which
 traust-core otherwise takes as the Base, as the scanner's selected statement: no source has a score, or every scored statement is a

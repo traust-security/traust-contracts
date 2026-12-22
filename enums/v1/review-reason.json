@@ -64,7 +64,7 @@
     "dependency_update": "A dependency update requires review.",
     "patch_available": "An available patch requires review.",
     "analyst_review": "An analyst review was requested.",
-    "severity_without_evidence": "A decision recorded before severity levels were refused carries one with no evidence. The level still applies until its replacement applies: an administrator's restatement that carries a vector the calculator scores or clears the level, or a machine lane's challenged vector. A raise applies at once; a lowering waits for a countersign (by one of the restatement's approvers for an override). A restatement of the decision for another field carries the level, and this review, to the new row."
+    "severity_without_evidence": "A decision recorded before severity levels were refused carries one with no evidence. The level still applies until its replacement applies: an administrator's restatement that carries a vector the calculator scores or clears the level, or a machine lane's challenged vector. A raise applies at once; a lowering waits for a countersign (by one of the restatement's approvers for an override). Only an override can lower: a clear that would lower the severity is refused. A restatement of the decision for another field carries the level, and this review, to the new row."
   },
   "used_in_schemas": [
     "layer.schema.json"
