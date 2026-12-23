@@ -25,6 +25,7 @@
     "feeds",
     "execution",
     "locations",
+    "component_target",
     "overrides",
     "model-registry"
   ],

@@ -684,6 +684,99 @@
         }
       }
     },
+    "component_target": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional deployment policy for component target release-tag priority and downstream rebuild manifest versions; absent keeps upstream defaults.",
+      "properties": {
+        "release_ref_prefixes": {
+          "type": "array",
+          "description": "Ordered highest-to-lowest priority list of deployment-specific slash-prefixed release tag namespaces. When non-empty, co-located tags on a commit are preferred in this order, and unlisted slash-prefixed release_ref values (outside standard upstream tag formats) fail closed. Absent or empty: upstream defaults only.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "prefix"
+            ],
+            "properties": {
+              "prefix": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*(?:/[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*)*$",
+                "description": "Literal git tag namespace prefix: one or more '/'-separated segments matching [A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)* (e.g. 'builds' or 'releases/builds'), with no leading or trailing slash, no empty segment, and no '.', '..', or dot-edged component; traust-core enforces the remaining git ref-component rules."
+              },
+              "allow_rebuild_suffix": {
+                "type": "boolean",
+                "default": false,
+                "description": "Permit manifests declaring <purl.version> followed by '.' or '-' and rebuild_version_suffix when verified under this prefix."
+              }
+            }
+          }
+        },
+        "rebuild_version_suffix": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Optional `regex`-module expression matching a downstream rebuild qualifier after <purl.version> and '.' or '-'. Active only under a release_ref_prefixes entry with allow_rebuild_suffix: true; absent keeps strict manifest-version equality. Must not match the empty string. Compiled by the contract loader; the consumer uses the same engine and bound."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "rebuild_version_suffix"
+            ]
+          },
+          "then": {
+            "required": [
+              "release_ref_prefixes"
+            ],
+            "properties": {
+              "release_ref_prefixes": {
+                "minItems": 1,
+                "contains": {
+                  "required": [
+                    "allow_rebuild_suffix"
+                  ],
+                  "properties": {
+                    "allow_rebuild_suffix": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "release_ref_prefixes"
+            ],
+            "properties": {
+              "release_ref_prefixes": {
+                "contains": {
+                  "required": [
+                    "allow_rebuild_suffix"
+                  ],
+                  "properties": {
+                    "allow_rebuild_suffix": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "rebuild_version_suffix"
+            ]
+          }
+        }
+      ]
+    },
     "overrides": {
       "type": "object",
       "additionalProperties": false,
