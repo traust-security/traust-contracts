@@ -17,9 +17,15 @@ _spec.loader.exec_module(schema_diff)
 
 @pytest.fixture(autouse=True)
 def isolated_git_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Drop every GIT_* from the surrounding environment — a GIT_DIR or GIT_INDEX_FILE leaked
+    # from a hook would point the fixture repository at the caller's — then re-apply the empty
+    # global/system configs: commit-signing config inherited from the environment would open a
+    # signer for the developer's key from inside an unattended test fixture.
     for name in tuple(os.environ):
         if name.startswith("GIT_"):
             monkeypatch.delenv(name)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", "/dev/null")
 
 
 def git(root: Path, *args: str) -> str:

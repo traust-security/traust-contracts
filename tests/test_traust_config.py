@@ -524,6 +524,14 @@ def test_component_target_config_is_selectable(component_target: dict) -> None:
     "component_target",
     [
         {"release_ref_prefixes": [{"prefix": ""}]},
+        {"release_ref_prefixes": [{"prefix": "/builds"}]},
+        {"release_ref_prefixes": [{"prefix": "builds/"}]},
+        {"release_ref_prefixes": [{"prefix": "releases//builds"}]},
+        {"release_ref_prefixes": [{"prefix": "builds..x"}]},
+        {"release_ref_prefixes": [{"prefix": ".builds"}]},
+        {"release_ref_prefixes": [{"prefix": "builds."}]},
+        {"release_ref_prefixes": [{"prefix": "."}]},
+        {"release_ref_prefixes": [{"prefix": ".."}]},
         {"release_ref_prefixes": [{"prefix": "builds^{}"}]},
         {"release_ref_prefixes": [{"prefix": "builds name"}]},
         {"release_ref_prefixes": [{"prefix": "builds", "allow_rebuild_suffix": "yes"}]},
@@ -539,6 +547,14 @@ def test_component_target_config_is_selectable(component_target: dict) -> None:
     ],
     ids=[
         "empty-prefix",
+        "leading-slash",
+        "trailing-slash",
+        "double-slash",
+        "dotdot-in-prefix",
+        "leading-dot-segment",
+        "trailing-dot-segment",
+        "dot-segment",
+        "dotdot-segment",
         "git-rev-syntax",
         "whitespace-in-prefix",
         "allow-rebuild-not-bool",
@@ -553,3 +569,83 @@ def test_component_target_config_is_selectable(component_target: dict) -> None:
 def test_component_target_config_rejects(component_target: dict) -> None:
     with pytest.raises(jsonschema.ValidationError):
         _validate({"component_target": component_target})
+
+
+def test_a_malformed_rebuild_version_suffix_is_refused_at_load(tmp_path: Path) -> None:
+    """An uncompilable suffix never reaches the matcher: the contract loader refuses it with a
+    static, path-bearing error without echoing the pattern."""
+    home = _home(
+        tmp_path,
+        {
+            "component_target": {
+                "release_ref_prefixes": [{"prefix": "builds", "allow_rebuild_suffix": True}],
+                "rebuild_version_suffix": "[",
+            },
+        },
+    )
+    with pytest.raises(jsonschema.ValidationError, match="rebuild_version_suffix"):
+        load_section("traust.yaml", config_home=home)
+
+
+def test_a_consumer_dialect_regex_compiles_under_the_suffix_contract(tmp_path: Path) -> None:
+    """traust-core matches suffixes with the `regex` module; a `\\p{L}`-class pattern that works
+    there must pass the loader too (stdlib `re` would reject it)."""
+    home = _home(
+        tmp_path,
+        {
+            "component_target": {
+                "release_ref_prefixes": [{"prefix": "builds", "allow_rebuild_suffix": True}],
+                "rebuild_version_suffix": r"vendor-\p{L}+",
+            },
+        },
+    )
+    section = load_section("traust.yaml", config_home=home)
+    assert section is not None
+
+
+def test_an_empty_matching_suffix_is_refused_at_load(tmp_path: Path) -> None:
+    home = _home(
+        tmp_path,
+        {
+            "component_target": {
+                "release_ref_prefixes": [{"prefix": "builds", "allow_rebuild_suffix": True}],
+                "rebuild_version_suffix": r"a*",
+            },
+        },
+    )
+    with pytest.raises(jsonschema.ValidationError, match="rebuild_version_suffix"):
+        load_section("traust.yaml", config_home=home)
+
+
+def test_an_empty_probe_timeout_is_reported_as_a_static_validation_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The empty-input probe in the loader shares the consumer's per-match bound; if the
+    deployment's pattern stalls that probe, the loader must fail with the same static,
+    path-bearing message and never the pattern text."""
+
+    from traust_contracts import config as _config_module
+
+    class _TimeoutProbe:
+        def fullmatch(self, _other, *, timeout: float):
+            raise TimeoutError("probe exceeded", "pattern body secret")
+
+    def _raise(_pattern: str) -> _TimeoutProbe:
+        return _TimeoutProbe()
+
+    monkeypatch.setattr(_config_module.regex, "compile", _raise)
+    home = _home(
+        tmp_path,
+        {
+            "component_target": {
+                "release_ref_prefixes": [{"prefix": "builds", "allow_rebuild_suffix": True}],
+                "rebuild_version_suffix": "vendor-\\d+",
+            },
+        },
+    )
+    with pytest.raises(jsonschema.ValidationError) as exc:
+        load_section("traust.yaml", config_home=home)
+    assert list(exc.value.path) == ["component_target", "rebuild_version_suffix"]
+    assert "probe exceeded" in str(exc.value)
+    assert "secret" not in str(exc.value)
+    assert exc.value.cause is None

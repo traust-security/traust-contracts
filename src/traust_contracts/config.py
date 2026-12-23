@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import jsonschema
+import regex
 import yaml
 from pydantic import BaseModel, ConfigDict
 
@@ -299,6 +300,49 @@ def _reject_non_finite(
         _reject_non_finite(value, (*path, key), inside)
 
 
+# The empty-input probe's bound mirrors the consumer's per-match bound: the deployment commits
+# to a 256-codepoint pattern, and no legal match should stall the readiness audit or load path.
+_EMPTY_INPUT_MATCH_TIMEOUT_SECONDS = 0.1
+
+
+def _reject_bad_rebuild_version_suffix(data: Any) -> None:
+    """traust.yaml's ``component_target.rebuild_version_suffix`` is a regex, not a string of
+    arbitrary bytes: a value that does not compile (``[``) passes the schema's length bounds
+    but only fails later inside the matcher, so the contract loader refuses it here.
+
+    Runs after the schema's type and length bounds (the value is a string of at most 256
+    codepoints), and the error names the field path without echoing the pattern: this file
+    holds the deployment's secrets one section over."""
+    if not isinstance(data, dict):
+        return
+    section = data.get("component_target")
+    if not isinstance(section, dict):
+        return
+    suffix = section.get("rebuild_version_suffix")
+    if not isinstance(suffix, str):
+        return
+    try:
+        compiled = regex.compile(suffix)
+    except regex.error:
+        raise jsonschema.ValidationError(
+            "component_target.rebuild_version_suffix is not a compilable regular expression",
+            path=["component_target", "rebuild_version_suffix"],
+        ) from None
+    try:
+        matched = compiled.fullmatch("", timeout=_EMPTY_INPUT_MATCH_TIMEOUT_SECONDS)
+    except TimeoutError:
+        # fail closed: cannot prove the empty-input probe rejects it
+        raise jsonschema.ValidationError(
+            "component_target.rebuild_version_suffix probe exceeded the match bound",
+            path=["component_target", "rebuild_version_suffix"],
+        ) from None
+    if matched is not None:
+        raise jsonschema.ValidationError(
+            "component_target.rebuild_version_suffix must not match an empty string",
+            path=["component_target", "rebuild_version_suffix"],
+        )
+
+
 def _load_one(home: Path, entry: ConfigFile) -> Any | None:
     path = home / entry.name
     if not path.is_file():
@@ -312,6 +356,8 @@ def _load_one(home: Path, entry: ConfigFile) -> Any | None:
         _reject_non_finite(data)
     schema = json.loads(config_schema_path(entry.schema).read_text(encoding="utf-8"))
     jsonschema.Draft202012Validator(schema).validate(data)
+    if entry.schema == "traust":
+        _reject_bad_rebuild_version_suffix(data)
 
     section = entry.model.model_validate(data)
     section.source_sha = hashlib.sha256(raw).hexdigest()[:12]

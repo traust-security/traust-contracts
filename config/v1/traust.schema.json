@@ -703,8 +703,8 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 128,
-                "pattern": "^[A-Za-z0-9._/-]+$",
-                "description": "Literal git tag namespace prefix without leading or trailing slash (e.g. 'builds' or 'releases/builds'); traust-core enforces per-segment ref rules."
+                "pattern": "^[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*(?:/[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*)*$",
+                "description": "Literal git tag namespace prefix: one or more '/'-separated segments matching [A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)* (e.g. 'builds' or 'releases/builds'), with no leading or trailing slash, no empty segment, and no '.', '..', or dot-edged component; traust-core enforces the remaining git ref-component rules."
               },
               "allow_rebuild_suffix": {
                 "type": "boolean",
@@ -718,7 +718,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 256,
-          "description": "Optional regex matching a downstream rebuild qualifier after <purl.version> and '.' or '-'. Active only under a release_ref_prefixes entry with allow_rebuild_suffix: true; absent keeps strict manifest-version equality."
+          "description": "Optional `regex`-module expression matching a downstream rebuild qualifier after <purl.version> and '.' or '-'. Active only under a release_ref_prefixes entry with allow_rebuild_suffix: true; absent keeps strict manifest-version equality. Must not match the empty string. Compiled by the contract loader; the consumer uses the same engine and bound."
         }
       },
       "allOf": [
